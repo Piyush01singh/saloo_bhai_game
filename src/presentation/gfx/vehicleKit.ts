@@ -81,13 +81,15 @@ export function createVehicleMaterial(): VehicleMaterial {
         `#include <color_fragment>
          if (distance(vColor.rgb, uFactory) < 0.004) diffuseColor.rgb = uPaint;
          float scrape = 0.0;
-         if (uDamage > 0.01) {
-           vec2 dp = vec2(vLocal.z + vLocal.x * 0.7, vLocal.y * 2.6);
-           float a = texture2D(uNoise, dp * 0.37).g;
-           float b = texture2D(uNoise, dp * vec2(0.9, 3.1)).b;
-           scrape = smoothstep(1.02 - uDamage * 0.55, 1.12 - uDamage * 0.55, a + b * 0.45);
-           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.11, 0.1), scrape * 0.85);
-           diffuseColor.rgb *= 1.0 - uDamage * 0.25 * a;
+         // Only lacquered panels scrape: thin streaks along the body, worst at the ends where hits land.
+         if (uDamage > 0.01 && vSurf.z > 0.4) {
+           float patchy = texture2D(uNoise, vec2(vLocal.z + vLocal.x * 0.7, vLocal.y * 1.4) * 0.31).g;
+           float streak = texture2D(uNoise, vec2(vLocal.z * 0.42 + vLocal.x * 0.3, vLocal.y * 5.3 + vLocal.x * 1.7)).b;
+           float ends = smoothstep(0.6, 1.8, abs(vLocal.z));
+           float wear = patchy * 0.6 + streak * 0.6 + ends * 0.14;
+           scrape = smoothstep(0.9 - uDamage * 0.2, 0.97 - uDamage * 0.2, wear);
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.28, 0.27), scrape * 0.75);
+           diffuseColor.rgb *= 1.0 - uDamage * 0.18 * patchy;
          }`
       )
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(vSurf.x, 0.78, scrape);")

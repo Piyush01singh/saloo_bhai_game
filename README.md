@@ -1,7 +1,11 @@
-# Reel Run — Aakhri Sho
+# Reel Run — Aakhri Show
 A compact, freely traversable 3D browser narrative driving game set in **Noorabad**, built with **TypeScript**, **Three.js (WebGL2)**, and **Vite**.
 
 > At 11:30 PM the last screening at Naaz Cinema goes blank on a shot of a forest bridge. The final reel is missing. The red open-top jeep in the picture has Kabir's number plate: **NB 04 2711**.
+
+## Quick Chase
+
+**PLAY** on the home page starts a police chase at once. Distance, near misses, drifts and wrecked police cars build a score and a combo; staying out of sight for 15 seconds loses the police and brings a tougher wave. Getting caught shows a result card, and `R` starts again. Missions and a daily challenge earn film reels for garage paints. Scores are saved on the device.
 
 ## Arc 1 · Chapters & Playable Story
 
@@ -17,12 +21,15 @@ A compact, freely traversable 3D browser narrative driving game set in **Nooraba
 
 | Action | Desktop | Touch |
 | --- | --- | --- |
-| Walk / Steer | `WASD` or Arrow keys (`Shift` to jog) | Left/Right buttons |
-| Throttle / Brake / Handbrake | `W` / `S` / `Space` | `GAS` / `BRK` |
+| Walk / Steer | `WASD` or Arrow keys (`Shift` to jog) | Slide pad |
+| Throttle / Brake | `W` / `S` or `↑` / `↓` | `GAS` / `BRK` |
+| Drift (handbrake) / Nitro | `Space` / `Shift` | `DRIFT` / `N₂O` |
+| Horn | Horn button | Not on touch |
 | Look / Orbit | Mouse drag | Drag clear viewport |
-| Cycle Camera | `C` (`chase`, `orbit`, `occupants`, `foot`, `viewfinder`) | `Cam` button |
-| Interact / Board / Exit Jeep | `E` | `E` context button |
-| Pause & Settings | `Esc` | `Esc` button |
+| Cycle Camera | `C` | Camera button |
+| Interact / Board / Exit Jeep | `E` or `Enter` | Context button |
+| Pause & Settings | `Esc` | Pause button |
+| Gamepad | Supported in menus and driving (not tested on hardware) | |
 | Optional Firearm (on foot only) | `F` equip/stow · Right Mouse aim · Click fire · `H` holster | Disabled in interiors, scenes & protected bays |
 
 ## Architecture & Single Ownership (`PLAN.md` §7)
@@ -51,12 +58,14 @@ npm run build      # Typecheck + production Vite build
 
 ## Measured Production Bundle
 
-Built with Vite 6 (`dist/`):
-- `index.html`: ~0.40 kB gzip
-- CSS: ~2.30 kB gzip
-- Game JS: ~44 kB gzip
-- Three.js chunk: ~126 kB gzip
-- **Total cold-load transferred payload: ~173 kB gzip** (well under the 15 MB compressed budget in `PLAN.md` §6)
+Measured in Chrome on the production build, cache empty:
+- Home page with the live 3D street: **8.6 MB**
+- After pressing PLAY: **10.7 MB** in total (budget in `PLAN.md` §6: 15 MB)
+- Largest parts: character models 4.7 MB, voices 1.9 MB, physics engine 1.6 MB, textures 1.5 MB
+
+## Playtest tool
+
+`node tools/playtest.mjs chase --mobile --out playtest-out` drives the game in installed Chrome, saves screenshots and logs every voice line. It renders in software, so use it for behaviour, not frame rates. In dev builds `window.__REEL_RUN_APP__` lets a script stage any situation.
 
 ## Real-Device Acceptance Tests (`PLAN.md` §4 & §6)
 
