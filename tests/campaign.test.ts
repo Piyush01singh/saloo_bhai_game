@@ -195,3 +195,17 @@ describe("Campaign and browser controls", () => {
     expect(app.state.playerOnFoot).toBe(true);
   });
 });
+
+it("ignores menu frames and respects manual quality after gameplay stalls", () => {
+  for (let i = 0; i < 100; i++) frame(time += 15);
+  expect(app.qualityManager.currentTier).toBe("medium");
+  app.startChapter("naaz.forest");
+  app.completeActiveScene(true);
+  for (let i = 0; i < 12; i++) frame(time += 140);
+  expect(app.qualityManager.currentTier).toBe("low");
+  app.updateSettings({ subtitleSize: "large" });
+  expect(app.qualityManager.currentTier).toBe("low");
+  app.updateSettings({ qualityTier: "high", adaptiveQuality: false });
+  for (let i = 0; i < 40; i++) frame(time += 140);
+  expect(app.qualityManager.currentTier).toBe("high");
+});

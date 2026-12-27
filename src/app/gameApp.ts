@@ -62,6 +62,7 @@ export interface AppMeta {
   freeDrive: boolean;
   inTitle: boolean;
   settings: SettingsDTO;
+  renderTier: SettingsDTO["qualityTier"];
 }
 
 export function createDefaultSettings(): SettingsDTO {
@@ -120,6 +121,7 @@ export class GameApp {
     this.runner = new MissionRunner(ALL_CHAPTERS, ACTION_PRESETS);
     this.state = this.buildSimFromStart(START_PRESETS[0], "kabir", ["meera", "raghu"]);
     this.renderer.mount(viewport);
+    this.syncQuality();
     this.input = new InputController(viewport);
     this.bindWindowEvents();
     void this.hydrateFromStorage().finally(() => { this.loading = false; });
@@ -128,8 +130,8 @@ export class GameApp {
   private async hydrateFromStorage(): Promise<void> {
     const savedSettings = await this.storage.loadSettings();
     if (savedSettings) {
-      this.settings = savedSettings;
-      this.renderer.applyQuality(this.settings.qualityTier, this.qualityManager.getState().renderScale, this.settings.reducedShake);
+      this.settings = { ...this.settings, ...savedSettings };
+      this.syncQuality();
     }
     const savedCampaign = await this.storage.loadCampaign();
     if (savedCampaign && savedCampaign.schemaVersion <= 2) {
@@ -141,9 +143,19 @@ export class GameApp {
     }
   }
 
+  private syncQuality(): void {
+    this.qualityManager.reset(this.settings.qualityTier);
+    const { tier, renderScale } = this.qualityManager.getState();
+    this.renderer.applyQuality(tier, renderScale, this.settings.reducedShake);
+  }
+
   updateSettings(partial: Partial<SettingsDTO>): void {
     this.settings = { ...this.settings, ...partial };
-    this.renderer.applyQuality(this.settings.qualityTier, this.qualityManager.getState().renderScale, this.settings.reducedShake);
+    if (partial.qualityTier || partial.adaptiveQuality !== undefined) this.syncQuality();
+    else if (partial.reducedShake !== undefined) {
+      const { tier, renderScale } = this.qualityManager.getState();
+      this.renderer.applyQuality(tier, renderScale, this.settings.reducedShake);
+    }
     this.storage.saveSettings(this.settings).catch(() => undefined);
   }
 
@@ -229,10 +241,11 @@ export class GameApp {
 
   startLoop(): void {
     this.lastMs = performance.now();
+    let renderedLastFrame = false;
     const tick = (nowMs: number) => {
       const dtReal = (nowMs - this.lastMs) / 1000;
       this.lastMs = nowMs;
-      if (this.settings.adaptiveQuality) {
+      if (this.settings.adaptiveQuality && renderedLastFrame && !this.clock.isSuspended()) {
         const change = this.qualityManager.recordFrame(dtReal * 1000);
         if (change) {
           this.renderer.applyQuality(change.tier, change.renderScale, this.settings.reducedShake);
@@ -249,7 +262,8 @@ export class GameApp {
 
       const snap = this.createSnapshot();
       this.renderer.setShot(this.activeScene, this.sceneElapsedSec);
-      if (!this.inTitle && !snap.paused && !this.activeMinigame) this.renderer.render(snap, this.clock.getAlpha());
+      renderedLastFrame = !this.inTitle && !snap.paused && !snap.suspended && !this.activeMinigame;
+      if (renderedLastFrame) this.renderer.render(snap, this.clock.getAlpha());
       this.audio.update(snap);
       this.callbacks.onSnapshot(snap, this.buildMeta());
       this.rafId = requestAnimationFrame(tick);
@@ -761,7 +775,8 @@ export class GameApp {
       isReplay: rs.isReplay,
       freeDrive: this.freeDrive,
       inTitle: this.inTitle,
-      settings: this.settings
+      settings: this.settings,
+      renderTier: this.qualityManager.currentTier
     };
   }
 

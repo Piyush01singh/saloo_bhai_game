@@ -219,7 +219,7 @@ function bootstrap(): void {
       const spdKmh = Math.round(Math.abs(snap.jeep.speed) * 3.6);
       const spdTxt = `${spdKmh}`;
       if (spdTxt !== cache.speedText) { cache.speedText = spdTxt; speedNum.textContent = spdTxt; }
-      const blurAllowed = !prefersReducedMotion && !meta.settings.reducedShake && meta.settings.motionBlur !== false && !meta.inTitle && !currentScene && !snap.playerOnFoot && meta.settings.qualityTier !== "low";
+      const blurAllowed = !prefersReducedMotion && !meta.settings.reducedShake && meta.settings.motionBlur !== false && !meta.inTitle && !currentScene && !snap.playerOnFoot && !snap.paused && meta.renderTier !== "low";
       const blurAmt = blurAllowed && spdKmh > 16 ? Math.min(0.9, (spdKmh - 16) / 42) : 0;
       const blurStr = blurAmt.toFixed(2);
       if (blurStr !== cache.blurOpacity) { cache.blurOpacity = blurStr; motionBlurEl.style.opacity = blurStr; }
@@ -374,11 +374,12 @@ function renderOverlay(
               </select>
             </div>
             <div class="settings-row">
-              <span>Quality Tier</span>
+              <label for="setQual">Graphics quality</label>
               <select id="setQual">
-                <option value="high" ${meta.settings.qualityTier === "high" ? "selected" : ""}>High</option>
-                <option value="medium" ${meta.settings.qualityTier === "medium" ? "selected" : ""}>Medium</option>
-                <option value="low" ${meta.settings.qualityTier === "low" ? "selected" : ""}>Low</option>
+                <option value="auto" ${meta.settings.adaptiveQuality ? "selected" : ""}>Auto · ${meta.renderTier}</option>
+                <option value="high" ${!meta.settings.adaptiveQuality && meta.settings.qualityTier === "high" ? "selected" : ""}>High</option>
+                <option value="medium" ${!meta.settings.adaptiveQuality && meta.settings.qualityTier === "medium" ? "selected" : ""}>Medium</option>
+                <option value="low" ${!meta.settings.adaptiveQuality && meta.settings.qualityTier === "low" ? "selected" : ""}>Low</option>
               </select>
             </div>
             <div class="settings-row">
@@ -403,7 +404,13 @@ function renderOverlay(
     `;
     root.querySelector("#setLang")?.addEventListener("change", (e) => app.updateSettings({ subtitleLanguage: (e.target as HTMLSelectElement).value as "both" | "hi" | "en" }));
     root.querySelector("#setSize")?.addEventListener("change", (e) => app.updateSettings({ subtitleSize: (e.target as HTMLSelectElement).value as "small" | "medium" | "large" }));
-    root.querySelector("#setQual")?.addEventListener("change", (e) => app.updateSettings({ qualityTier: (e.target as HTMLSelectElement).value as "high" | "medium" | "low" }));
+    root.querySelector("#setQual")?.addEventListener("change", (e) => {
+      const tier = (e.target as HTMLSelectElement).value;
+      if (tier === "auto") app.updateSettings({ adaptiveQuality: true, qualityTier: "medium" });
+      else if (tier === "low" || tier === "medium" || tier === "high") {
+        app.updateSettings({ adaptiveQuality: false, qualityTier: tier });
+      }
+    });
     root.querySelector("#setShake")?.addEventListener("change", (e) => app.updateSettings({ reducedShake: (e.target as HTMLInputElement).checked }));
     root.querySelector("#setBlur")?.addEventListener("change", (e) => app.updateSettings({ motionBlur: (e.target as HTMLInputElement).checked }));
     root.querySelector("#resumeBtn")?.addEventListener("click", () => app.togglePause());

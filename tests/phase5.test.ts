@@ -85,6 +85,18 @@ describe("Phase 5 · Release validation, migrations, cache, quality & reuse", ()
     expect(cache.getTotalLeases()).toBe(0);
   });
 
+  it("drops promptly on sustained stalls, even right after an upgrade", () => {
+    const mgr = new AdaptiveQualityManager("medium");
+    for (let i = 0; i < 65; i++) mgr.recordFrame(16);
+    expect(mgr.currentTier).toBe("high");
+    mgr.recordFrame(800);
+    expect(mgr.currentTier).toBe("high");
+    for (let i = 0; i < 8; i++) mgr.recordFrame(130);
+    expect(mgr.currentTier).toBe("low");
+    mgr.reset("medium");
+    expect(mgr.getState().renderScale).toBe(0.9);
+  });
+
   it("adapts quality downward under slow frames with hysteresis", () => {
     const mgr = new AdaptiveQualityManager("high");
     let changed = null;

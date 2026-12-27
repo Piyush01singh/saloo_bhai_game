@@ -23,11 +23,28 @@ export class AdaptiveQualityManager {
     this.renderScale = initialTier === "high" ? 1.0 : initialTier === "medium" ? 0.9 : 0.75;
   }
 
+  reset(tier: QualityTier): void {
+    this.tier = tier;
+    this.renderScale = tier === "high" ? 1 : tier === "medium" ? 0.9 : 0.75;
+    this.samples.length = 0;
+    this.cooldownFrames = 0;
+  }
+
+  get currentTier(): QualityTier { return this.tier; }
+
   recordFrame(dtMs: number): QualityState | null {
-    if (dtMs <= 0 || dtMs > 500) return null;
-    this.samples.push(dtMs);
+    if (!Number.isFinite(dtMs) || dtMs <= 0) return null;
+    this.samples.push(Math.min(dtMs, 250));
     if (this.samples.length > this.maxSamples) {
       this.samples.shift();
+    }
+    // Severe stalls override promotion cooldown. One compilation hitch should not.
+    if (this.tier !== "low" && this.samples.length >= 8 && dtMs > 65 &&
+        this.samples.slice(-8).every(ms => ms > 65)) {
+      this.reset("low");
+      this.renderScale = 0.68;
+      this.cooldownFrames = 120;
+      return { tier: this.tier, renderScale: this.renderScale, avgFrameMs: dtMs };
     }
     if (this.cooldownFrames > 0) {
       this.cooldownFrames -= 1;
@@ -41,15 +58,17 @@ export class AdaptiveQualityManager {
     if (avg > 34 && this.tier !== "low") {
       this.tier = this.tier === "high" ? "medium" : "low";
       this.renderScale = this.tier === "medium" ? 0.82 : 0.68;
-      this.cooldownFrames = 120;
+      this.samples.length = 0;
+      this.cooldownFrames = 45;
       return { tier: this.tier, renderScale: this.renderScale, avgFrameMs: avg };
     }
 
     // Step up cautiously if persistently below 18 ms (> ~55 fps)
-    if (avg < 18 && this.tier !== "high") {
+    if (this.samples.length === this.maxSamples && avg < 18 && this.tier !== "high") {
       this.tier = this.tier === "low" ? "medium" : "high";
       this.renderScale = this.tier === "high" ? 1.0 : 0.9;
-      this.cooldownFrames = 220;
+      this.samples.length = 0;
+      this.cooldownFrames = 60;
       return { tier: this.tier, renderScale: this.renderScale, avgFrameMs: avg };
     }
 
