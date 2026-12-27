@@ -29,32 +29,38 @@ export const SCENARIO_LINES: Record<ScenarioId, readonly (readonly [string, stri
   police_arrival: [
     ["अरे, दो टिकट माँगे थे। पूरी बारात आ गई!", "I asked for two tickets. They sent a whole wedding procession!"],
     ["रघु, पीछे देख — नीली-लाल बत्ती अपने ही नाम की लग रही है।", "Raghu, look back — those red and blue lights have our name on them."],
-    ["सीट बेल्ट बाँध लो, मीरा। आज सीधा मोड़ नहीं मिलने वाला।", "Hold tight, Meera. We aren't getting an easy turn tonight."]
+    ["सीट बेल्ट बाँध लो, मीरा। आज सीधा मोड़ नहीं मिलने वाला।", "Hold tight, Meera. We aren't getting an easy turn tonight."],
+    ["चाय ठंडी होने से पहले निकलना होगा — पीछे से सीटी बज गई।", "We have to move before the chai cools — sirens are right behind us."]
   ],
   pedestrian_accident: [
     ["रुकिए, पहले मदद बुलाओ! किसी को चोट लगी है — एम्बुलेंस चाहिए।", "Stop, call for help first! Someone is hurt — get an ambulance here."],
     ["ध्यान से! तुरंत डॉक्टर और पुलिस को खबर दो, इंसान सबसे पहले है।", "Careful! Call medical help right away — people come first."],
-    ["गाड़ी धीमी करो! उन्हें सुरक्षित किनारे पर सहारा और इलाज मिलना चाहिए।", "Slow down! They need help and medical care right now."]
+    ["गाड़ी धीमी करो! उन्हें सुरक्षित किनारे पर सहारा और इलाज मिलना चाहिए।", "Slow down! They need help and medical care right now."],
+    ["आपातकालीन सेवा को तुरंत लोकेशन भेजो — हम यहीं रुकते हैं।", "Send our location to emergency services immediately — stop and help."]
   ],
   entering_forest: [
     ["हेडलाइट तेज़ रखो, आगे जंगल और नदी का संकरा पुल है।", "Keep the headlamps bright — forest cover and the narrow bridge ahead."],
     ["यहाँ हवा ठंडी हो गई है। सड़क के किनारे जानवर हो सकते हैं, धीरे चलो।", "The air just turned colder. Watch the edges for wildlife, take it slow."],
-    ["अब शहर पीछे छूट गया। मीरा, पुल के आगे नज़र रखना।", "The city's behind us now. Meera, keep eyes on the bridge ahead."]
+    ["अब शहर पीछे छूट गया। मीरा, पुल के आगे नज़र रखना।", "The city's behind us now. Meera, keep eyes on the bridge ahead."],
+    ["पीले रिफ्लेक्टर देखो — यही जंगल वाला मोड़ है, रफ़्तार कम रखो।", "Follow the amber reflectors — that's the forest bend, ease off the throttle."]
   ],
   deer_injury: [
     ["रुकिए — हिरण घायल है! तुरंत वन विभाग रेस्क्यू को रेडियो भेजो।", "Stop — the deer is injured! Radio wildlife rescue right away."],
     ["ध्यान रखो, उसे डराओ मत। वन रेंजर को बुलाओ ताकि समय पर इलाज मिले।", "Stay calm, don't startle it. Call forest rescue so it gets treated."],
-    ["बहुत बुरा हुआ। गाड़ी दूर रोको और रेस्क्यू टीम को लोकेशन बताओ।", "That's bad. Pull back and send our location to the rescue team."]
+    ["बहुत बुरा हुआ। गाड़ी दूर रोको और रेस्क्यू टीम को लोकेशन बताओ।", "That's bad. Pull back and send our location to the rescue team."],
+    ["हॉर्न बंद करो, रोशनी नीची रखो — वन रेस्क्यू टीम रास्ते में है।", "Cut the horn and dim the lamps — wildlife rescue is on the way."]
   ],
   spotted_again: [
     ["मीरा, कैमरा घुमा। उन्होंने फिर से रास्ता देख लिया।", "Meera, watch the mirror. They spotted us again."],
     ["छुपना अधूरा रहा — अगली गली से मोड़ लेना पड़ेगा!", "That cover didn't hold — we need the next side lane!"],
-    ["सायरन फिर पास आ रहा है, रघु। रफ़्तार संभालो।", "Lights are closing in again, Raghu. Hold the line."]
+    ["सायरन फिर पास आ रहा है, रघु। रफ़्तार संभालो।", "Lights are closing in again, Raghu. Hold the line."],
+    ["बाएँ लेन से सीधा निकलो, नज़र की लाइन तोड़नी होगी।", "Keep left and break straight through — we need to lose sightline."]
   ],
   escape: [
     ["अब कोई हॉर्न मत बजाना। दिल अभी भी भाग रहा है।", "No honking for a minute. My heart's still racing."],
     ["आखिर सायरन पीछे रह गया। थोड़ी साँस ले लो सब।", "The siren finally faded. Everyone catch your breath."],
-    ["पीछा छूटा। अब सीधे रहकर अपना काम पूरा करते हैं।", "We're clear. Let's stay calm and finish this carefully."]
+    ["पीछा छूटा। अब सीधे रहकर अपना काम पूरा करते हैं।", "We're clear. Let's stay calm and finish this carefully."],
+    ["नीली बत्ती गुम हो गई। चलो, सुरक्षित रास्ते से आगे बढ़ते हैं।", "The beacons are gone. Let's take the safe road from here."]
   ]
 };
 

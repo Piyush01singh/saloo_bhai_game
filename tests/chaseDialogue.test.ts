@@ -55,12 +55,12 @@ describe("Phase 18 · Situation-based Hindi chase dialogue", () => {
     // 6. Escape
     expect(c.advance({ ...basePursuit, active: false, lastResult: "escaped" }, 60)).toBe("escape");
 
-    // Rotation avoids immediate repeats on every scenario
+    // Rotation avoids immediate repeats on every scenario (4 distinct lines each = 24 total)
     for (const sc of SCENARIO_LIST) {
-      expect(SCENARIO_LINES[sc.id].length).toBeGreaterThanOrEqual(2);
-      const first = c.pickLine(sc.id);
-      const second = c.pickLine(sc.id);
-      expect(second).not.toEqual(first);
+      expect(SCENARIO_LINES[sc.id].length).toBeGreaterThanOrEqual(4);
+      const seen = new Set<string>();
+      for (let i = 0; i < 4; i++) seen.add(c.pickLine(sc.id)[1]);
+      expect(seen.size).toBe(4);
     }
   });
 
