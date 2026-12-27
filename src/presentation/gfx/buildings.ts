@@ -251,7 +251,6 @@ function styleFor(id: string, rand: () => number): Style {
   const trim = rgb(TRIM_TINTS[Math.floor(rand() * TRIM_TINTS.length)]);
   const base: Style = { wall: "plaster", tint, trim, floorHeight: 3.05, shops: true, balconies: 0.26, lit: 0.24, deco: false };
   if (id === "b.depot_wall") return { ...base, wall: "brick", tint: rgb("#d8c7bd"), shops: false, balconies: 0, lit: 0.12 };
-  if (id.startsWith("b.studio")) return { ...base, wall: "concrete", tint: rgb("#8d8f92"), shops: false, balconies: 0, lit: 0.1, floorHeight: 3.4 };
   if (id.startsWith("b.naaz")) return { ...base, tint: rgb("#e2d3ae"), trim: rgb("#8c2f31"), shops: false, balconies: 0, lit: 0.12, deco: true, floorHeight: 3.2 };
   if (id === "b.row_east" || id === "b.balcony_base") return { ...base, deco: true, trim: rgb("#8c3a34"), balconies: 0.4 };
   if (id === "b.pump_house") return { ...base, tint: rgb("#e6e2d4"), shops: false, balconies: 0, lit: 0.3 };
@@ -305,8 +304,9 @@ export function layoutBackdrop(): { bounds: AABB }[] {
     for (const px of [b.minX, x, b.maxX]) {
       for (const pz of [b.minZ, z, b.maxZ]) if (distanceToRoadEdge(px, pz) < minRoad) return;
     }
-    // Keep the story landmarks and the river open.
-    for (const [lx, lz, r] of [[0, 0, 20], [50, -28, 16], [152, 26, 16]]) if (Math.hypot(x - lx, z - lz) < r) return;
+    // Keep the story landmarks, the film studio lot and the river open.
+    if (b.maxX > 132 && b.minX < 196 && b.maxZ > (b.maxX > 154 ? -2 : 33) && b.minZ < 66) return;
+    for (const [lx, lz, r] of [[0, 0, 20], [50, -28, 16]]) if (Math.hypot(x - lx, z - lz) < r) return;
     if (z < -60 && z > -130) return;
     if (clear(b)) out.push({ bounds: b });
   };
@@ -327,7 +327,8 @@ export function layoutBackdrop(): { bounds: AABB }[] {
 
 export function buildCity(ctx: CityContext, backdrop: readonly { bounds: AABB }[]): void {
   const rand = seededRandom(2711);
-  for (const b of NOORABAD_BUILDINGS) addBuilding(ctx, rand, b.id, b.bounds, styleFor(b.id, rand), true);
+  // The studio lot has its own builder (gfx/studio.ts).
+  for (const b of NOORABAD_BUILDINGS) if (!b.id.startsWith("b.studio")) addBuilding(ctx, rand, b.id, b.bounds, styleFor(b.id, rand), true);
   for (const b of backdrop) {
     const st = styleFor("backdrop", rand);
     const c = st.tint;

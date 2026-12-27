@@ -9,6 +9,7 @@ import { buildForest } from "./gfx/foliage";
 import { buildFurniture, buildStreetSurfaces } from "./gfx/furniture";
 import { CityBatches, MeshBatch, rgb, trs } from "./gfx/kit";
 import { bakeLightField, buildStreetLamps, createHalos, layoutLamps, type Glow, type Lamp } from "./gfx/lamps";
+import { buildFilmStudio } from "./gfx/studio";
 import { addCityLight, createSurfaceMaterial } from "./gfx/surfaces";
 import { NOORABAD_BUILDINGS } from "../systems/world/noorabad";
 
@@ -237,21 +238,9 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   root.add(garageGroup);
   glows.push({ x: 50, z: -31, radius: 12, color: "#ffd9a0", strength: 0.85 });
 
-  // === OLD STUDIO & CUTTING ROOM ===
-  const studioGroup = new THREE.Group();
-  studioGroup.position.set(150, 0, 26);
-  const studio = new MeshBatch();
-  studio.box(0, 4.8, -4, 14, 0.22, 12, rgb("#4e5759"));
-  for (const x of [-6.8, 6.8]) for (const z of [-9.6, 1.6]) studio.box(x, 2.4, z, 0.22, 4.8, 0.22, rgb("#3c4246"));
-  studio.box(5.2, 0.47, -2, 3.2, 0.95, 1.1, rgb("#694e36"));
-  studio.box(5.5, 1.0, -2, 0.52, 0.09, 0.52, rgb("#a8b0b5"), 0.6);
-  studioGroup.add(studio.build(metal)!);
-  const studioSign = glowSign({ bg: "#2e241d", border: "#b89c72", textHi: "पुराना स्टूडियो", textEn: "CUTTING ROOM · VAULT 17", hiColor: "#f0d9ad" }, 7.2, 1.8, 1.3);
-  studioSign.position.set(0, 5.9, 1.8);
-  studioSign.rotation.y = Math.PI;
-  studioGroup.add(studioSign);
-  root.add(studioGroup);
-  glows.push({ x: 150, z: 22, radius: 12, color: "#ffd9a0", strength: 0.75 });
+  // === NOORABAD FILM STUDIO ===
+  const studio = buildFilmStudio({ materials, batches, glows });
+  root.add(studio.group);
 
   const bazaarSign = glowSign({ bg: "#164675", border: "#e8eef2", textHi: "सदर बाज़ार", textEn: "SADAR BAZAAR · DELIVERY LANE ↗", hiColor: "#ffffff" }, 6.8, 1.8, 1.2);
   bazaarSign.position.set(126, 4.4, -51);
@@ -410,14 +399,13 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     solids: [
       ...NOORABAD_BUILDINGS.map((b) => b.bounds),
       ...backdrop.map((b) => b.bounds),
-      // Overhangs: pharmacy walkway, cinema marquee and studio roof.
+      // Overhangs: pharmacy walkway and cinema marquee.
       { minX: 5.5, maxX: 47.5, minY: 3.4, maxY: 4, minZ: 32.6, maxZ: 36.9 },
-      { minX: -8.3, maxX: 8.3, minY: 4.2, maxY: 5.1, minZ: 3, maxZ: 8.6 },
-      { minX: 143, maxX: 157, minY: 4.6, maxY: 5, minZ: 16, maxZ: 28 }
+      { minX: -8.3, maxX: 8.3, minY: 4.2, maxY: 5.1, minZ: 3, maxZ: 8.6 }
     ],
     cullGroups: [
       { group: garageGroup, centerX: 50, centerZ: -28, radius: 135 },
-      { group: studioGroup, centerX: 150, centerZ: 26, radius: 145 },
+      { group: studio.group, centerX: 162, centerZ: 30, radius: 150 },
       { group: ghatGroup, centerX: 90, centerZ: -86, radius: 165 }
     ],
     updateCinemaScreen(mode) {
@@ -436,6 +424,7 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     },
     setTier(tier) {
       forest.setDensity(tier);
+      studio.setTier(tier);
     }
   };
 }

@@ -220,7 +220,8 @@ export function buildFurniture(ctx: FurnitureContext, root: THREE.Group): void {
     for (let i = 0; i <= n; i++) {
       const x = ax + ((bx - ax) * i) / n;
       const z = az + ((bz - az) * i) / n;
-      if (distanceToRoadEdge(x, z) < 0.5 || insideBuilding(x, z, 0.2)) {
+      // No pole across the film studio's frontage: it would cut through the gate sign.
+      if (distanceToRoadEdge(x, z) < 0.5 || insideBuilding(x, z, 0.2) || (x > 140 && z > 30 && z < 40)) {
         prev = null;
         continue;
       }

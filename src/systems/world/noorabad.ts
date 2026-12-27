@@ -110,9 +110,17 @@ export const NOORABAD_BUILDINGS: readonly BuildingCollider[] = [
   { id: "b.garage_back", cellId: "garage", bounds: { minX: 45, minY: 0, minZ: -38, maxX: 56, maxY: 6, maxZ: -36 }, blocksSight: true, label: "Raghu Motors Rear" },
   { id: "b.garage_side", cellId: "garage", bounds: { minX: 42, minY: 0, minZ: -38, maxX: 44.5, maxY: 6, maxZ: -18 }, blocksSight: true, label: "Raghu Motors Wall" },
 
-  // Old Studio & Cutting Room
-  { id: "b.studio_hall", cellId: "studio", bounds: { minX: 158, minY: 0, minZ: 6, maxX: 176, maxY: 9, maxZ: 38 }, blocksSight: true, label: "Old Studio Soundstage" },
-  { id: "b.studio_vault", cellId: "studio", bounds: { minX: 142, minY: 0, minZ: 38, maxX: 162, maxY: 7, maxZ: 48 }, blocksSight: true, label: "Print Vault" },
+  // Noorabad Film Studio lot, drawn by presentation/gfx/studio.ts
+  { id: "b.studio_hall", cellId: "studio", bounds: { minX: 170, minY: 0, minZ: 3, maxX: 188, maxY: 9, maxZ: 29 }, blocksSight: true, label: "Sound Stage 1" },
+  { id: "b.studio_stage2", cellId: "studio", bounds: { minX: 132, minY: 0, minZ: 44, maxX: 152.5, maxY: 9, maxZ: 58 }, blocksSight: true, label: "Sound Stage 2" },
+  { id: "b.studio_gate_west", cellId: "studio", bounds: { minX: 154.4, minY: 0, minZ: 38.9, maxX: 156.6, maxY: 11.5, maxZ: 41.1 }, blocksSight: true, label: "Studio Gate" },
+  { id: "b.studio_gate_east", cellId: "studio", bounds: { minX: 162.4, minY: 0, minZ: 30.9, maxX: 164.6, maxY: 11.5, maxZ: 33.1 }, blocksSight: true, label: "Studio Gate" },
+  { id: "b.studio_set", cellId: "studio", bounds: { minX: 157.6, minY: 0, minZ: 8, maxX: 167, maxY: 1.2, maxZ: 24 }, blocksSight: false, label: "Outdoor Set" },
+  { id: "b.studio_clapper", cellId: "studio", bounds: { minX: 157.4, minY: 0, minZ: 26, maxX: 160, maxY: 3, maxZ: 28.6 }, blocksSight: false, label: "Giant Clapperboard" },
+  { id: "b.studio_wall", cellId: "studio", bounds: { minX: 133, minY: 0, minZ: 35.8, maxX: 152.5, maxY: 1.2, maxZ: 36.4 }, blocksSight: false, label: "Studio Wall" },
+  { id: "b.studio_van_1", cellId: "studio", bounds: { minX: 169, minY: 0, minZ: 34, maxX: 178, maxY: 3.4, maxZ: 36.6 }, blocksSight: true, label: "Vanity Van" },
+  { id: "b.studio_van_2", cellId: "studio", bounds: { minX: 171, minY: 0, minZ: 52, maxX: 180, maxY: 3.4, maxZ: 54.6 }, blocksSight: true, label: "Vanity Van" },
+  { id: "b.studio_water_tower", cellId: "studio", bounds: { minX: 181.6, minY: 0, minZ: 41.6, maxX: 186.4, maxY: 11, maxZ: 46.4 }, blocksSight: false, label: "Water Tower" },
 
   // Sadar Bazaar shop blocks (solid cover for pursuit)
   { id: "b.bazaar_north_1", cellId: "bazaar", bounds: { minX: 14, minY: 0, minZ: -74, maxX: 29, maxY: 7.5, maxZ: -64 }, blocksSight: true, label: "Sweet Shop Row" },
