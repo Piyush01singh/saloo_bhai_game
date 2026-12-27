@@ -1,342 +1,463 @@
 import * as THREE from "three";
 import type { QualityTier } from "../contracts";
+import { canvas2d, canvasTexture, seededRandom } from "./gfx/common";
+import { worldUniforms } from "./gfx/surfaces";
 
-/**
- * Generates a lightweight procedural night-city reflection environment map via PMREMGenerator.
- * Shared by the jeep and wet asphalt without enabling global environment lighting.
- */
-export function buildNightCityEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext("2d")!;
+const RAIN_COUNT = 2600;
+const RAIN_BOX = 34;
+const RAIN_HEIGHT = 15;
 
-  const sky = ctx.createLinearGradient(0, 0, 0, 128);
-  sky.addColorStop(0.0, "#102033");
-  sky.addColorStop(0.38, "#1e364c");
-  sky.addColorStop(0.5, "#3c434d");
-  sky.addColorStop(0.62, "#23252a");
-  sky.addColorStop(1.0, "#0b1116");
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, 256, 128);
-
-  const glow = (x: number, y: number, r: number, color: string) => {
-    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-    g.addColorStop(0, color);
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
-  };
-  glow(64, 58, 28, "rgba(255, 82, 58, 0.85)");   // Naaz red neon
-  glow(128, 56, 32, "rgba(255, 200, 118, 0.8)"); // Sodium streetlamps
-  glow(192, 58, 28, "rgba(175, 238, 248, 0.8)"); // Pharmacy fluorescent tubes
-  glow(22, 62, 24, "rgba(255, 190, 100, 0.65)"); // Bazaar spill
-
-  const eqTex = new THREE.CanvasTexture(canvas);
-  eqTex.mapping = THREE.EquirectangularReflectionMapping;
-  eqTex.colorSpace = THREE.SRGBColorSpace;
-
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
-  const envRT = pmrem.fromEquirectangular(eqTex);
-  eqTex.dispose();
-  pmrem.dispose();
-  return envRT.texture;
-}
-
-/**
- * Single-draw-call batched wet-road reflection streaks beneath marquee, lamps, and pharmacy tubes.
- */
-export function buildWetReflectionStreaks(): THREE.InstancedMesh {
-  const specs: [number, number, number, number, string][] = [
-    [0, 10.2, 5.2, 9.5, "#ff4d36"],    // Naaz red marquee puddle streak
-    [-2.4, 11.4, 2.2, 7.0, "#ffaa66"],
-    [2.6, 11.4, 2.2, 7.0, "#ffaa66"],
-    [12, 29.8, 3.6, 6.2, "#bfeff5"],   // Pharmacy cool tube wet streaks
-    [18, 29.8, 3.6, 6.2, "#bfeff5"],
-    [32, 29.8, 3.6, 6.2, "#bfeff5"],
-    [38, 29.8, 3.6, 6.2, "#bfeff5"],
-    [4, 21.8, 2.6, 8.2, "#ffca78"],    // Warm streetlamps
-    [48, 23.0, 2.6, 7.8, "#c2e8f2"],
-    [82, 23.0, 2.8, 8.2, "#ffca78"],
-    [120, 23.0, 2.6, 7.8, "#c2e8f2"],
-    [92, -55.0, 4.0, 7.5, "#ffc270"],  // Sadar Bazaar
-    [61, -67.5, 3.2, 6.2, "#b4e8f5"]   // River Ghat
-  ];
-
-  const c = document.createElement("canvas");
-  c.width = 64;
-  c.height = 128;
-  const ctx = c.getContext("2d")!;
-  const grad = ctx.createRadialGradient(32, 64, 2, 32, 64, 58);
-  grad.addColorStop(0, "rgba(255,255,255,0.65)");
-  grad.addColorStop(0.55, "rgba(255,255,255,0.22)");
-  grad.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 128);
-  // Break the glow into ripples and taper both sides before the edge of the quad.
-  const pixels = ctx.getImageData(0, 0, c.width, c.height);
-  for (let y = 0; y < c.height; y++) {
-    const ripple = 0.55 + 0.28 * Math.sin(y * 2.52) + 0.17 * Math.sin(y * 1.32);
-    for (let x = 0; x < c.width; x++) {
-      pixels.data[(y * c.width + x) * 4 + 3] *= ripple * Math.sin(Math.PI * x / (c.width - 1)) ** 2;
-    }
-  }
-  ctx.putImageData(pixels, 0, 0);
-  const streakTex = new THREE.CanvasTexture(c);
-
-  const geo = new THREE.PlaneGeometry(1, 1);
-  geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({
-    map: streakTex,
-    transparent: true,
-    opacity: 0.6,
+/** Rain falls entirely in the vertex shader, and catches the colour of the lamps it passes. */
+function createRain(): THREE.Mesh {
+  const quad = new THREE.PlaneGeometry(1, 1);
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.index = quad.index;
+  geo.setAttribute("position", quad.getAttribute("position"));
+  geo.setAttribute("uv", quad.getAttribute("uv"));
+  const rand = seededRandom(606);
+  const seeds = new Float32Array(RAIN_COUNT * 4);
+  for (let i = 0; i < seeds.length; i++) seeds[i] = rand();
+  geo.setAttribute("seed", new THREE.InstancedBufferAttribute(seeds, 4));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: worldUniforms.uTime,
+      uLightField: worldUniforms.uLightField,
+      uLightRect: worldUniforms.uLightRect,
+      uLightGain: worldUniforms.uLightGain,
+      uCamera: { value: new THREE.Vector3() },
+      uAlpha: { value: 0.3 }
+    },
+    vertexShader: /* glsl */ `
+      attribute vec4 seed;
+      uniform float uTime;
+      uniform vec3 uCamera;
+      uniform sampler2D uLightField;
+      uniform vec4 uLightRect;
+      uniform float uLightGain;
+      varying vec3 vColor;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        float speed = 13.0 + seed.w * 6.0;
+        vec3 p;
+        p.xz = mod(seed.xz * ${RAIN_BOX.toFixed(1)} - uCamera.xz, ${RAIN_BOX.toFixed(1)}) - ${(RAIN_BOX / 2).toFixed(1)} + uCamera.xz;
+        p.y = mod(seed.y * ${RAIN_HEIGHT.toFixed(1)} - uTime * speed, ${RAIN_HEIGHT.toFixed(1)});
+        vec3 toCam = uCamera - p;
+        vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
+        float len = 0.42 + seed.w * 0.42;
+        vec3 world = p + side * position.x * 0.009 + vec3(position.y * 0.07, position.y * len, 0.0);
+        float dist = length(toCam);
+        vec3 lamp = texture2D(uLightField, (p.xz - uLightRect.xy) * uLightRect.zw).rgb * uLightGain;
+        vColor = (vec3(0.14, 0.18, 0.25) + lamp * 0.75 * (1.0 - smoothstep(4.0, 9.0, p.y))) * smoothstep(0.8, 3.0, dist);
+        gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uAlpha;
+      varying vec3 vColor;
+      varying vec2 vUv;
+      void main() {
+        float a = (1.0 - abs(vUv.x - 0.5) * 2.0) * sin(vUv.y * 3.14159);
+        gl_FragColor = vec4(vColor * a * uAlpha * 2.0, 1.0);
+      }`,
     blending: THREE.AdditiveBlending,
+    transparent: true,
     depthWrite: false
   });
-  const inst = new THREE.InstancedMesh(geo, mat, specs.length);
-  const dummy = new THREE.Object3D();
-  specs.forEach(([x, z, w, d, col], i) => {
-    dummy.position.set(x, 0.056, z);
-    dummy.scale.set(w, 1, d);
-    dummy.updateMatrix();
-    inst.setMatrixAt(i, dummy.matrix);
-    inst.setColorAt(i, new THREE.Color(col));
-  });
-  inst.instanceMatrix.needsUpdate = true;
-  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-  return inst;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 70;
+  return mesh;
 }
 
-function createSoftMistTexture(): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 64;
-  c.height = 64;
-  const ctx = c.getContext("2d")!;
-  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  g.addColorStop(0.0, "rgba(235, 244, 248, 0.85)");
-  g.addColorStop(0.35, "rgba(205, 224, 232, 0.42)");
-  g.addColorStop(0.7, "rgba(180, 204, 214, 0.12)");
-  g.addColorStop(1.0, "rgba(180, 204, 214, 0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createSoftRippleTexture(): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 64;
-  c.height = 64;
-  const ctx = c.getContext("2d")!;
-  const g = ctx.createRadialGradient(32, 32, 14, 32, 32, 30);
-  g.addColorStop(0.0, "rgba(255,255,255,0)");
-  g.addColorStop(0.55, "rgba(218,238,246,0.58)");
-  g.addColorStop(0.78, "rgba(218,238,246,0.22)");
-  g.addColorStop(1.0, "rgba(255,255,255,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-interface SprayParticle {
-  active: boolean;
+interface Puff {
   life: number;
-  maxLife: number;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  scale: number;
+  max: number;
+  p: THREE.Vector3;
+  v: THREE.Vector3;
+  size: number;
+  grow: number;
+  alpha: number;
+  gravity: number;
+  color: [number, number, number];
 }
 
-interface SplashRing {
-  life: number;
-  maxLife: number;
-  x: number;
-  z: number;
+/** A ragged cloud made of many small soft dots, transparent well before the quad's edge. */
+function puffTexture(): THREE.Texture {
+  if (typeof document === "undefined") return new THREE.Texture();
+  const size = 128;
+  const [canvas, g] = canvas2d(size, size);
+  for (let i = 0; i < 46; i++) {
+    const a = i * 2.4;
+    const out = Math.sqrt(i / 46) * size * 0.33;
+    const x = size / 2 + Math.cos(a) * out;
+    const y = size / 2 + Math.sin(a) * out;
+    const radius = size * (0.05 + 0.11 * Math.abs(Math.sin(i * 12.9898)));
+    const dot = g.createRadialGradient(x, y, 0, x, y, radius);
+    dot.addColorStop(0, "rgba(255,255,255,0.42)");
+    dot.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = dot;
+    g.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+  return canvasTexture(canvas);
 }
 
-/**
- * Lightweight batched soft-radial tyre spray & feathered ground rain splash ripples (2 draw calls total!).
- */
-export class WeatherEffectsSystem {
-  readonly group = new THREE.Group();
-  private sprayMesh: THREE.InstancedMesh;
-  private splashMesh: THREE.InstancedMesh;
-  private spray: SprayParticle[] = [];
-  private splashes: SplashRing[] = [];
-  private dummy = new THREE.Object3D();
-  private tmpColor = new THREE.Color();
-  private spawnAccum = 0;
-  private qualityScale = 1.0;
+/** One instanced draw of soft camera-facing puffs: tyre spray, smoke, dust and steam. */
+class PuffPool {
+  readonly mesh: THREE.Mesh;
+  private puffs: Puff[];
+  private cursor = 0;
+  private pos: THREE.InstancedBufferAttribute;
+  private col: THREE.InstancedBufferAttribute;
+  private geo = new THREE.InstancedBufferGeometry();
+
+  constructor(private count: number) {
+    const quad = new THREE.PlaneGeometry(1, 1);
+    this.geo.index = quad.index;
+    this.geo.setAttribute("position", quad.getAttribute("position"));
+    this.geo.setAttribute("uv", quad.getAttribute("uv"));
+    this.pos = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4);
+    this.col = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4);
+    this.pos.setUsage(THREE.DynamicDrawUsage);
+    this.col.setUsage(THREE.DynamicDrawUsage);
+    this.geo.setAttribute("iPos", this.pos);
+    this.geo.setAttribute("iCol", this.col);
+    this.puffs = Array.from({ length: count }, () => ({
+      life: 1, max: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), size: 0, grow: 0, alpha: 0, gravity: 0, color: [1, 1, 1] as [number, number, number]
+    }));
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: puffTexture() },
+        uLightField: worldUniforms.uLightField,
+        uLightRect: worldUniforms.uLightRect,
+        uLightGain: worldUniforms.uLightGain
+      },
+      vertexShader: /* glsl */ `
+        attribute vec4 iPos;
+        attribute vec4 iCol;
+        uniform sampler2D uLightField;
+        uniform vec4 uLightRect;
+        uniform float uLightGain;
+        varying vec2 vUv;
+        varying vec4 vColor;
+        void main() {
+          // Mirrored copies of one ragged puff, so neighbours do not look stamped.
+          vUv = vec2((gl_InstanceID & 1) == 0 ? uv.x : 1.0 - uv.x, (gl_InstanceID & 2) == 0 ? uv.y : 1.0 - uv.y);
+          vec3 lamp = texture2D(uLightField, (iPos.xz - uLightRect.xy) * uLightRect.zw).rgb * uLightGain;
+          vColor = vec4(iCol.rgb * (vec3(0.16, 0.19, 0.25) + lamp * 0.55), iCol.a);
+          vec4 mv = viewMatrix * vec4(iPos.xyz, 1.0);
+          // A puff right in front of the lens would read as a white disc.
+          vColor.a *= smoothstep(1.6, 5.5, -mv.z);
+          mv.xy += position.xy * iPos.w;
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        varying vec2 vUv;
+        varying vec4 vColor;
+        void main() {
+          float a = texture2D(uMap, vUv).a * vColor.a;
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(vColor.rgb, a);
+        }`,
+      transparent: true,
+      depthWrite: false
+    });
+    this.mesh = new THREE.Mesh(this.geo, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 65;
+  }
+
+  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, opts: { max: number; size: number; grow: number; alpha: number; gravity?: number; color?: [number, number, number] }): void {
+    const p = this.puffs[this.cursor];
+    this.cursor = (this.cursor + 1) % this.count;
+    p.life = 0;
+    p.max = opts.max;
+    p.p.set(x, y, z);
+    p.v.set(vx, vy, vz);
+    p.size = opts.size;
+    p.grow = opts.grow;
+    p.alpha = opts.alpha;
+    p.gravity = opts.gravity ?? 0;
+    p.color = opts.color ?? [1, 1, 1];
+  }
+
+  update(dt: number): void {
+    let alive = 0;
+    for (const p of this.puffs) {
+      if (p.life >= p.max) continue;
+      p.life += dt;
+      if (p.life >= p.max) continue;
+      p.v.y -= p.gravity * dt;
+      p.p.addScaledVector(p.v, dt);
+      if (p.p.y < 0.08) p.p.y = 0.08;
+      const t = p.life / p.max;
+      this.pos.setXYZW(alive, p.p.x, p.p.y, p.p.z, p.size + p.grow * t);
+      this.col.setXYZW(alive, p.color[0], p.color[1], p.color[2], p.alpha * (1 - t) * Math.min(1, t * 8));
+      alive++;
+    }
+    this.geo.instanceCount = alive;
+    this.mesh.visible = alive > 0;
+    if (alive > 0) {
+      this.pos.needsUpdate = true;
+      this.col.needsUpdate = true;
+    }
+  }
+}
+
+/** Glowing streaks thrown off metal on impact. */
+class SparkPool {
+  readonly mesh: THREE.LineSegments;
+  private readonly count = 140;
+  private life = new Float32Array(this.count);
+  private max = new Float32Array(this.count);
+  private p = new Float32Array(this.count * 3);
+  private v = new Float32Array(this.count * 3);
+  private verts = new Float32Array(this.count * 6);
+  private cursor = 0;
 
   constructor() {
-    const sprayCount = 64;
-    const sprayGeo = new THREE.PlaneGeometry(0.42, 0.42);
-    const sprayMat = new THREE.MeshBasicMaterial({
-      map: createSoftMistTexture(),
-      transparent: true,
-      opacity: 0.36,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-    this.sprayMesh = new THREE.InstancedMesh(sprayGeo, sprayMat, sprayCount);
-    this.sprayMesh.frustumCulled = false;
-    for (let i = 0; i < sprayCount; i++) {
-      this.spray.push({ active: false, life: 0, maxLife: 0.38, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, scale: 0 });
-      this.dummy.position.set(0, -10, 0);
-      this.dummy.scale.setScalar(0.001);
-      this.dummy.updateMatrix();
-      this.sprayMesh.setMatrixAt(i, this.dummy.matrix);
-      this.sprayMesh.setColorAt(i, new THREE.Color(1, 1, 1));
-    }
-    this.group.add(this.sprayMesh);
+    const geo = new THREE.BufferGeometry();
+    const attr = new THREE.BufferAttribute(this.verts, 3);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute("position", attr);
+    this.mesh = new THREE.LineSegments(
+      geo,
+      new THREE.LineBasicMaterial({ color: new THREE.Color(8, 3.6, 0.9), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
+    );
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+  }
 
-    const splashCount = 36;
-    const splashGeo = new THREE.PlaneGeometry(0.5, 0.5);
-    splashGeo.rotateX(-Math.PI / 2);
-    const splashMat = new THREE.MeshBasicMaterial({
-      map: createSoftRippleTexture(),
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending
-    });
-    this.splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, splashCount);
-    this.splashMesh.frustumCulled = false;
-    for (let i = 0; i < splashCount; i++) {
-      this.splashes.push({
-        life: Math.random() * 0.55,
-        maxLife: 0.42 + Math.random() * 0.28,
-        x: (Math.random() - 0.5) * 26,
-        z: (Math.random() - 0.5) * 26
-      });
-      this.splashMesh.setColorAt(i, new THREE.Color(1, 1, 1));
+  burst(x: number, y: number, z: number, amount: number, speed: number): void {
+    for (let n = 0; n < amount; n++) {
+      const i = this.cursor;
+      this.cursor = (this.cursor + 1) % this.count;
+      const a = Math.random() * Math.PI * 2;
+      const s = speed * (0.35 + Math.random() * 0.75);
+      this.life[i] = 0;
+      this.max[i] = 0.25 + Math.random() * 0.45;
+      this.p.set([x, y, z], i * 3);
+      this.v.set([Math.cos(a) * s, 1 + Math.random() * speed * 0.6, Math.sin(a) * s], i * 3);
     }
-    this.group.add(this.splashMesh);
+  }
+
+  update(dt: number): void {
+    let any = false;
+    for (let i = 0; i < this.count; i++) {
+      const o = i * 3;
+      if (this.life[i] >= this.max[i]) {
+        this.verts.fill(0, i * 6, i * 6 + 6);
+        continue;
+      }
+      any = true;
+      this.life[i] += dt;
+      this.v[o + 1] -= 14 * dt;
+      this.p[o] += this.v[o] * dt;
+      this.p[o + 1] += this.v[o + 1] * dt;
+      this.p[o + 2] += this.v[o + 2] * dt;
+      if (this.p[o + 1] < 0.07) {
+        this.p[o + 1] = 0.07;
+        this.v[o + 1] *= -0.4;
+      }
+      const tail = 0.028;
+      this.verts.set([this.p[o], this.p[o + 1], this.p[o + 2], this.p[o] - this.v[o] * tail, this.p[o + 1] - this.v[o + 1] * tail, this.p[o + 2] - this.v[o + 2] * tail], i * 6);
+    }
+    if (any || this.mesh.visible) this.mesh.geometry.attributes.position.needsUpdate = true;
+    this.mesh.visible = any;
+  }
+}
+
+/** Rubber left on the road: a ring buffer of thin quads, one draw call. */
+class SkidMarks {
+  readonly mesh: THREE.Mesh;
+  private readonly segments = 420;
+  private cursor = 0;
+  private used = 0;
+  private verts = new Float32Array(this.segments * 4 * 3);
+  private alpha = new Float32Array(this.segments * 4);
+  private last: (THREE.Vector3 | null)[] = [null, null];
+
+  constructor() {
+    const geo = new THREE.BufferGeometry();
+    const index: number[] = [];
+    for (let i = 0; i < this.segments; i++) {
+      const b = i * 4;
+      index.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    }
+    geo.setIndex(index);
+    geo.setAttribute("position", new THREE.BufferAttribute(this.verts, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute("alpha", new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
+    geo.setDrawRange(0, 0);
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */ `
+        attribute float alpha;
+        varying float vAlpha;
+        void main() {
+          vAlpha = alpha;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        varying float vAlpha;
+        void main() { gl_FragColor = vec4(0.004, 0.004, 0.005, vAlpha); }`,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -4
+    });
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+  }
+
+  lift(): void {
+    this.last = [null, null];
+  }
+
+  add(wheel: 0 | 1, x: number, z: number, strength: number): void {
+    const prev = this.last[wheel];
+    const now = new THREE.Vector3(x, 0.058, z);
+    if (!prev) {
+      this.last[wheel] = now;
+      return;
+    }
+    const dx = now.x - prev.x;
+    const dz = now.z - prev.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.22) return;
+    this.last[wheel] = now;
+    if (len > 3) return;
+    const sx = (-dz / len) * 0.12;
+    const sz = (dx / len) * 0.12;
+    const i = this.cursor;
+    this.cursor = (this.cursor + 1) % this.segments;
+    this.used = Math.min(this.segments, this.used + 1);
+    this.verts.set([prev.x + sx, 0.058, prev.z + sz, prev.x - sx, 0.058, prev.z - sz, now.x + sx, 0.058, now.z + sz, now.x - sx, 0.058, now.z - sz], i * 12);
+    this.alpha.fill(Math.min(0.75, strength), i * 4, i * 4 + 4);
+    const geo = this.mesh.geometry;
+    geo.setDrawRange(0, this.used * 6);
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.alpha.needsUpdate = true;
+  }
+}
+
+export interface JeepFxState {
+  x: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  slip: number;
+  drifting: boolean;
+  damage: number;
+}
+
+/** Rain, tyre spray and smoke, skid marks, sparks and dust. Nothing graphic: impacts raise dust. */
+export class EffectsSystem {
+  readonly group = new THREE.Group();
+  private rain = createRain();
+  private puffs = new PuffPool(260);
+  private sparks = new SparkPool();
+  private skids = new SkidMarks();
+  private sprayAccum = 0;
+  private smokeAccum = 0;
+  private engineAccum = 0;
+  private dustCooldown = 0;
+  private quality = 1;
+
+  constructor() {
+    this.group.add(this.rain, this.skids.mesh, this.puffs.mesh, this.sparks.mesh);
   }
 
   setQuality(tier: QualityTier): void {
-    this.qualityScale = tier === "high" ? 1.0 : tier === "medium" ? 0.65 : 0.3;
+    this.quality = tier === "high" ? 1 : tier === "medium" ? 0.65 : 0.35;
   }
 
-  update(
-    dt: number,
-    rainIntensity: number,
-    jeepPos: { x: number; y: number; z: number },
-    jeepYaw: number,
-    jeepSpeed: number,
-    camTarget: { x: number; z: number },
-    camPos: THREE.Vector3
-  ): void {
-    const showRainFx = rainIntensity > 0.05 && this.qualityScale > 0.05;
-    this.splashMesh.visible = showRainFx;
-
-    // 1. Soft radial misty tyre spray behind rear wheels
-    const absSpd = Math.abs(jeepSpeed);
-    const fwdX = Math.sin(jeepYaw);
-    const fwdZ = Math.cos(jeepYaw);
-    const rightX = -Math.cos(jeepYaw);
-    const rightZ = Math.sin(jeepYaw);
-
-    if (showRainFx && absSpd > 2.2) {
-      this.spawnAccum += dt * Math.min(44, absSpd * 4.2 * rainIntensity * this.qualityScale);
-      while (this.spawnAccum >= 1) {
-        this.spawnAccum -= 1;
-        const slot = this.spray.find((p) => !p.active);
-        if (!slot) break;
-        const side = Math.random() < 0.5 ? -0.84 : 0.84;
-        const rearOffset = jeepSpeed >= 0 ? -1.48 : 1.48;
-        slot.active = true;
-        slot.life = 0;
-        slot.maxLife = 0.26 + Math.random() * 0.2;
-        slot.x = jeepPos.x + fwdX * rearOffset + rightX * side + (Math.random() - 0.5) * 0.14;
-        slot.y = 0.14 + Math.random() * 0.08;
-        slot.z = jeepPos.z + fwdZ * rearOffset + rightZ * side + (Math.random() - 0.5) * 0.14;
-        slot.vx = -fwdX * jeepSpeed * 0.16 + (Math.random() - 0.5) * 0.65;
-        slot.vy = 0.72 + Math.min(1.25, absSpd * 0.08);
-        slot.vz = -fwdZ * jeepSpeed * 0.16 + (Math.random() - 0.5) * 0.65;
-        slot.scale = 0.42 + Math.random() * 0.42;
-      }
+  /** Impact with something hard: sparks scaled by strength, plus a knock of dust. */
+  impact(x: number, y: number, z: number, strength: number, metal: boolean): void {
+    const s = THREE.MathUtils.clamp(strength, 0, 1);
+    if (metal && s > 0.08) this.sparks.burst(x, Math.max(0.5, y), z, Math.round(10 + s * 55), 4 + s * 7);
+    // A jeep grinding along a wall reports many small knocks; only real hits raise a cloud.
+    if (s > 0.15 && this.dustCooldown <= 0) {
+      this.dustCooldown = 0.35;
+      this.dust(x, Math.max(0.3, y), z, s * 0.8);
     }
+  }
 
-    let anySpray = false;
-    for (let i = 0; i < this.spray.length; i++) {
-      const p = this.spray[i];
-      if (!p.active) {
-        this.dummy.position.set(0, -10, 0);
-        this.dummy.scale.setScalar(0.001);
-        this.dummy.updateMatrix();
-        this.sprayMesh.setMatrixAt(i, this.dummy.matrix);
-        continue;
-      }
-      anySpray = true;
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        continue;
-      }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.vy -= 2.2 * dt;
-      const t = p.life / p.maxLife;
-      const s = p.scale * (0.65 + t * 1.15);
-      const fade = Math.max(0.0, 1 - t * t);
-      this.dummy.position.set(p.x, Math.max(0.08, p.y), p.z);
-      this.dummy.lookAt(camPos);
-      this.dummy.scale.setScalar(s);
-      this.dummy.updateMatrix();
-      this.sprayMesh.setMatrixAt(i, this.dummy.matrix);
-      this.tmpColor.setRGB(0.84 * fade, 0.91 * fade, 0.95 * fade);
-      this.sprayMesh.setColorAt(i, this.tmpColor);
+  dust(x: number, y: number, z: number, strength = 1): void {
+    const n = Math.round(3 + strength * 9);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 0.4 + Math.random() * 1.8 * strength;
+      this.puffs.emit(x, y + Math.random() * 0.4, z, Math.cos(a) * s, 0.3 + Math.random() * 1.1, Math.sin(a) * s, {
+        max: 0.45 + Math.random() * 0.5, size: 0.28, grow: 0.8 * strength + 0.35, alpha: 0.22, gravity: 0.9, color: [1.15, 1.05, 0.9]
+      });
     }
-    this.sprayMesh.visible = anySpray;
-    if (anySpray) {
-      this.sprayMesh.instanceMatrix.needsUpdate = true;
-      if (this.sprayMesh.instanceColor) this.sprayMesh.instanceColor.needsUpdate = true;
-    }
+  }
 
-    // 2. Feathered fading ground rain splash ripples
-    if (showRainFx) {
-      const activeCount = Math.floor(this.splashes.length * Math.min(1, rainIntensity * this.qualityScale));
-      this.splashMesh.count = activeCount;
-      for (let i = 0; i < activeCount; i++) {
-        const sp = this.splashes[i];
-        sp.life += dt;
-        if (sp.life >= sp.maxLife) {
-          sp.life = 0;
-          sp.maxLife = 0.42 + Math.random() * 0.28;
-          sp.x = camTarget.x + (Math.random() - 0.5) * 26;
-          sp.z = camTarget.z + (Math.random() - 0.5) * 26;
+  update(dt: number, camPos: THREE.Vector3, rainIntensity: number, jeep: JeepFxState | null): void {
+    this.dustCooldown -= dt;
+    const mat = this.rain.material as THREE.ShaderMaterial;
+    mat.uniforms.uCamera.value.copy(camPos);
+    mat.uniforms.uAlpha.value = Math.min(0.3, rainIntensity * 0.32);
+    (this.rain.geometry as THREE.InstancedBufferGeometry).instanceCount = Math.floor(RAIN_COUNT * this.quality * Math.min(1, rainIntensity));
+    this.rain.visible = rainIntensity > 0.04;
+
+    if (jeep) {
+      const fx = Math.sin(jeep.yaw);
+      const fz = Math.cos(jeep.yaw);
+      const speed = Math.abs(jeep.speed);
+      const rear = (side: number) => [jeep.x - fx * 1.35 + fz * side, jeep.z - fz * 1.35 - fx * side] as const;
+
+      if (rainIntensity > 0.05 && speed > 2.5) {
+        this.sprayAccum += dt * Math.min(55, speed * 3.6) * rainIntensity * this.quality;
+        while (this.sprayAccum >= 1) {
+          this.sprayAccum -= 1;
+          const [x, z] = rear(Math.random() < 0.5 ? -0.86 : 0.86);
+          const back = -jeep.speed * 0.22;
+          this.puffs.emit(x, 0.16, z, fx * back + (Math.random() - 0.5) * 0.8, 0.7 + speed * 0.05, fz * back + (Math.random() - 0.5) * 0.8, {
+            max: 0.35 + Math.random() * 0.25, size: 0.14, grow: 0.62, alpha: 0.24 * Math.min(1, speed / 14), gravity: 3.4, color: [1.05, 1.2, 1.35]
+          });
         }
-        const t = sp.life / sp.maxLife;
-        const fade = Math.max(0.0, (1 - t) * (1 - t));
-        this.dummy.position.set(sp.x, 0.059, sp.z);
-        this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.setScalar(0.35 + t * 1.15);
-        this.dummy.updateMatrix();
-        this.splashMesh.setMatrixAt(i, this.dummy.matrix);
-        this.tmpColor.setRGB(fade, fade, fade);
-        this.splashMesh.setColorAt(i, this.tmpColor);
       }
-      this.splashMesh.instanceMatrix.needsUpdate = true;
-      if (this.splashMesh.instanceColor) this.splashMesh.instanceColor.needsUpdate = true;
+
+      const slip = Math.abs(jeep.slip);
+      const sliding = (jeep.drifting || slip > 2.4) && speed > 2;
+      if (sliding) {
+        const strength = Math.min(1, slip / 6 + 0.25);
+        const [lx, lz] = rear(0.87);
+        const [rx, rz] = rear(-0.87);
+        this.skids.add(0, lx, lz, strength * 0.8);
+        this.skids.add(1, rx, rz, strength * 0.8);
+        this.smokeAccum += dt * 70 * strength * this.quality;
+        while (this.smokeAccum >= 1) {
+          this.smokeAccum -= 1;
+          const left = Math.random() < 0.5;
+          this.puffs.emit(left ? lx : rx, 0.22, left ? lz : rz, (Math.random() - 0.5) * 0.9, 0.5 + Math.random() * 0.7, (Math.random() - 0.5) * 0.9, {
+            max: 0.8 + Math.random() * 0.6, size: 0.55, grow: 2.6, alpha: 0.2 * strength, color: [1.7, 1.7, 1.8]
+          });
+        }
+      } else this.skids.lift();
+
+      // A battered engine smokes from under the bonnet.
+      if (jeep.damage > 0.55) {
+        this.engineAccum += dt * (jeep.damage - 0.45) * 26;
+        while (this.engineAccum >= 1) {
+          this.engineAccum -= 1;
+          this.puffs.emit(jeep.x + fx * 1.3, 1.15, jeep.z + fz * 1.3, (Math.random() - 0.5) * 0.3, 0.9 + Math.random() * 0.5, (Math.random() - 0.5) * 0.3, {
+            max: 1.3, size: 0.25, grow: 1.4, alpha: 0.4, color: [0.35, 0.35, 0.37]
+          });
+        }
+      }
     }
+
+    this.puffs.update(dt);
+    this.sparks.update(dt);
   }
 }
 
 // A single instanced draw also grounds walkers on devices without shadow maps.
 export function buildContactShadows() {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
-  const ctx = canvas.getContext("2d")!;
+  const [canvas, ctx] = canvas2d(64, 64);
   const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
   gradient.addColorStop(0, "rgba(3,5,9,0.82)");
   gradient.addColorStop(0.42, "rgba(3,5,9,0.43)");
@@ -344,178 +465,9 @@ export function buildContactShadows() {
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, 64, 64);
   const geometry = new THREE.PlaneGeometry(1.25, 1.05).rotateX(-Math.PI / 2);
-  const material = new THREE.MeshBasicMaterial({
-    map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false
-  });
+  const material = new THREE.MeshBasicMaterial({ map: canvasTexture(canvas, false), transparent: true, depthWrite: false });
   const shadows = new THREE.InstancedMesh(geometry, material, 48);
   shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   shadows.frustumCulled = false;
   return shadows;
-}
-
-interface ImpactDroplet {
-  active: boolean;
-  life: number;
-  maxLife: number;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  scale: number;
-}
-
-/**
- * Pooled wet-asphalt impact mark & crimson mist burst (2 draw calls total).
- * Triggered strictly on unprotected adult or deer vehicle collisions; NEVER on protected children.
- */
-export class ImpactEffectsSystem {
-  readonly group = new THREE.Group();
-  private decalMesh: THREE.InstancedMesh;
-  private burstMesh: THREE.InstancedMesh;
-  private decalCount = 0;
-  private readonly maxDecals = 24;
-  private droplets: ImpactDroplet[] = [];
-  private dummy = new THREE.Object3D();
-  private tmpColor = new THREE.Color();
-
-  constructor() {
-    const dCanvas = document.createElement("canvas");
-    dCanvas.width = dCanvas.height = 128;
-    const dctx = dCanvas.getContext("2d")!;
-    // Organic irregular dark crimson wet-asphalt puddle / scuff mark (stays deep crimson even under headlights!)
-    const baseGrad = dctx.createRadialGradient(64, 64, 6, 64, 64, 52);
-    baseGrad.addColorStop(0, "rgba(68, 4, 8, 0.94)");
-    baseGrad.addColorStop(0.55, "rgba(48, 3, 6, 0.72)");
-    baseGrad.addColorStop(1, "rgba(28, 2, 4, 0)");
-    dctx.fillStyle = baseGrad;
-    dctx.beginPath();
-    dctx.ellipse(64, 64, 48, 36, 0.25, 0, Math.PI * 2);
-    dctx.fill();
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2 + (i % 2) * 0.35;
-      const dist = 28 + (i % 3) * 11;
-      const r = 6 + (i % 4) * 2.8;
-      dctx.fillStyle = "rgba(56, 3, 7, 0.8)";
-      dctx.beginPath();
-      dctx.arc(64 + Math.cos(a) * dist, 64 + Math.sin(a) * dist * 0.8, r, 0, Math.PI * 2);
-      dctx.fill();
-    }
-    const decalGeo = new THREE.PlaneGeometry(1.55, 1.35).rotateX(-Math.PI / 2);
-    const decalMat = new THREE.MeshBasicMaterial({
-      map: new THREE.CanvasTexture(dCanvas),
-      transparent: true,
-      opacity: 0.92,
-      toneMapped: false,
-      depthWrite: false
-    });
-    this.decalMesh = new THREE.InstancedMesh(decalGeo, decalMat, this.maxDecals);
-    this.decalMesh.count = 0;
-    this.decalMesh.frustumCulled = false;
-    this.group.add(this.decalMesh);
-
-    const dropCount = 48;
-    const dropGeo = new THREE.PlaneGeometry(0.24, 0.24);
-    const dropMat = new THREE.MeshBasicMaterial({
-      map: createSoftMistTexture(),
-      color: "#a81320",
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-    this.burstMesh = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
-    this.burstMesh.frustumCulled = false;
-    for (let i = 0; i < dropCount; i++) {
-      this.droplets.push({ active: false, life: 0, maxLife: 0.5, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, scale: 0.001 });
-      this.dummy.position.set(0, -10, 0);
-      this.dummy.scale.setScalar(0.001);
-      this.dummy.updateMatrix();
-      this.burstMesh.setMatrixAt(i, this.dummy.matrix);
-      this.burstMesh.setColorAt(i, new THREE.Color(1, 1, 1));
-    }
-    this.burstMesh.visible = false;
-    this.group.add(this.burstMesh);
-  }
-
-  spawnImpact(pos: { x: number; y: number; z: number }, vel?: { x: number; y: number; z: number }): void {
-    // 1. Place persistent asphalt mark under impact zone (cycles ring buffer cleanly)
-    const idx = this.decalCount % this.maxDecals;
-    this.dummy.position.set(pos.x, 0.064, pos.z);
-    this.dummy.rotation.set(0, (this.decalCount * 1.9) % (Math.PI * 2), 0);
-    const scale = 0.85 + (this.decalCount % 3) * 0.16;
-    this.dummy.scale.set(scale, 1, scale * 0.9);
-    this.dummy.updateMatrix();
-    this.decalMesh.setMatrixAt(idx, this.dummy.matrix);
-    this.decalCount++;
-    this.decalMesh.count = Math.min(this.maxDecals, this.decalCount);
-    this.decalMesh.instanceMatrix.needsUpdate = true;
-
-    // 2. Emit short crimson impact droplet burst following collision momentum
-    const baseVx = (vel?.x ?? 0) * 0.35;
-    const baseVz = (vel?.z ?? 0) * 0.35;
-    let spawned = 0;
-    for (let i = 0; i < this.droplets.length && spawned < 16; i++) {
-      const p = this.droplets[i];
-      if (p.active) continue;
-      const a = Math.random() * Math.PI * 2;
-      const spread = 0.8 + Math.random() * 2.8;
-      p.active = true;
-      p.life = 0;
-      p.maxLife = 0.36 + Math.random() * 0.32;
-      p.x = pos.x + (Math.random() - 0.5) * 0.3;
-      p.y = Math.max(0.55, pos.y + 0.5);
-      p.z = pos.z + (Math.random() - 0.5) * 0.3;
-      p.vx = baseVx + Math.cos(a) * spread;
-      p.vy = 1.4 + Math.random() * 2.8;
-      p.vz = baseVz + Math.sin(a) * spread;
-      p.scale = 0.75 + Math.random() * 1.1;
-      spawned++;
-    }
-  }
-
-  update(dt: number, camPos: THREE.Vector3): void {
-    let anyActive = false;
-    for (let i = 0; i < this.droplets.length; i++) {
-      const p = this.droplets[i];
-      if (!p.active) continue;
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        this.dummy.position.set(0, -10, 0);
-        this.dummy.scale.setScalar(0.001);
-        this.dummy.updateMatrix();
-        this.burstMesh.setMatrixAt(i, this.dummy.matrix);
-        continue;
-      }
-      anyActive = true;
-      p.vy -= 9.8 * dt;
-      p.x += p.vx * dt;
-      p.y = Math.max(0.08, p.y + p.vy * dt);
-      p.z += p.vz * dt;
-      const t = p.life / p.maxLife;
-      const fade = Math.max(0, 1 - t * t);
-      this.dummy.position.set(p.x, p.y, p.z);
-      this.dummy.lookAt(camPos);
-      this.dummy.scale.setScalar(p.scale * (0.6 + t * 0.9));
-      this.dummy.updateMatrix();
-      this.burstMesh.setMatrixAt(i, this.dummy.matrix);
-      this.tmpColor.setRGB(fade, fade * 0.9, fade * 0.9);
-      this.burstMesh.setColorAt(i, this.tmpColor);
-    }
-    this.burstMesh.visible = anyActive;
-    if (anyActive) {
-      this.burstMesh.instanceMatrix.needsUpdate = true;
-      if (this.burstMesh.instanceColor) this.burstMesh.instanceColor.needsUpdate = true;
-    }
-  }
-
-  dispose(): void {
-    this.decalMesh.geometry.dispose();
-    (this.decalMesh.material as THREE.MeshBasicMaterial).map?.dispose();
-    (this.decalMesh.material as THREE.Material).dispose();
-    this.burstMesh.geometry.dispose();
-    (this.burstMesh.material as THREE.Material).dispose();
-  }
 }

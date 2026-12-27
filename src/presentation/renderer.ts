@@ -1,14 +1,26 @@
 import * as THREE from "three";
+import { JEEP_SEAT_OFFSETS } from "../systems/actors";
 import { GpuTimer } from "../platform/gpuTimer";
 import type { SceneDef, QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
 import { jeepObstructsView } from "../systems/actors";
 import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
 import { GltfCastLibrary, selectCastModelForActor, updateGltfHumanRig, type GltfHumanRig } from "./gltfCast";
-import { buildContactShadows, WeatherEffectsSystem, ImpactEffectsSystem, buildNightCityEnvMap, buildWetReflectionStreaks } from "./effects";
+import { buildContactShadows, EffectsSystem } from "./effects";
+import { CameraRig, firstSolidHit } from "./gfx/cameraRig";
+import { REFLECT_LAYER } from "./gfx/common";
+import { FOG_COLOR, FOG_DENSITY, installHeightFog } from "./gfx/fog";
+import { LampLightPool } from "./gfx/lamps";
+import { MENU_SPOT, MenuStage } from "./gfx/menu";
+import { VehicleFxPool } from "./gfx/vehicleKit";
+import { PostPipeline } from "./gfx/post";
+import { PropRenderer } from "./gfx/props";
+import { GroundReflection } from "./gfx/reflection";
+import { buildSkyEnvironment, createSkyDome, createSkyline, MOON_DIR } from "./gfx/sky";
+import { loadSurfaceTextures, worldUniforms } from "./gfx/surfaces";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
-  applyJeepEnvMap,
   buildJeepVisual,
+  setJeepVisualPaint,
   buildPursuitUnitMesh,
   buildTrafficMesh,
   buildWildlifeMesh,
@@ -25,10 +37,32 @@ export class NoorabadRenderer implements RendererPort {
   private castLib = new GltfCastLibrary();
   private contactShadows = buildContactShadows();
   private contactMatrix = new THREE.Matrix4();
-  private weatherFx = new WeatherEffectsSystem();
-  private impactFx = new ImpactEffectsSystem();
+  private fx = new EffectsSystem();
   private seenInjuredEntities = new Set<string>();
   private envMapTex: THREE.Texture | null = null;
+  private post: PostPipeline | null = null;
+  private reflection = new GroundReflection();
+  private rig = new CameraRig();
+  private sky = createSkyDome();
+  private skyline = createSkyline();
+  private lampPool: LampLightPool;
+  private propRenderer = new PropRenderer();
+  private vehicleFx = new VehicleFxPool();
+  private menu: MenuStage;
+  private menuDriver: GltfHumanRig | null = null;
+  private menuHeroRequested = false;
+  private menuActive = false;
+  private actorGroup = new THREE.Group();
+  private dynamicGroup = new THREE.Group();
+  private focusPoint = new THREE.Vector3();
+  private desiredPos = new THREE.Vector3();
+  private desiredTarget = new THREE.Vector3();
+  private anchor = new THREE.Vector3();
+  private jeepQuat = new THREE.Quaternion();
+  private vehicleLift = 0;
+  private swing = 0;
+  private boom = new THREE.Vector3();
+  private probe = new THREE.Vector3();
   private humanRigs = new Map<string, HumanRig | GltfHumanRig>();
   private trafficMeshes = new Map<string, THREE.Group>();
   private wildlifeMeshes = new Map<string, THREE.Group>();
@@ -55,7 +89,6 @@ export class NoorabadRenderer implements RendererPort {
   private gpuTimer: GpuTimer | null = null;
   /** Measured cost of the last frame; null until the GPU has reported one. */
   workMs: number | null = null;
-  private tmpLandmark = new THREE.Vector3();
   private camFwd = new THREE.Vector3();
   private wheel10World = new THREE.Vector3();
   private wheel2World = new THREE.Vector3();
@@ -85,26 +118,26 @@ export class NoorabadRenderer implements RendererPort {
   }
 
   constructor() {
+    installHeightFog();
     this.scene = new THREE.Scene();
-    // Slightly brighter indigo-slate night sky & lighter fog for readable faces, streets & forest while keeping contrast
-    this.scene.background = new THREE.Color("#162838");
-    this.scene.fog = new THREE.FogExp2("#182b3b", 0.0112);
+    this.scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
+    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 300);
 
-    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 220);
-
-    // Balanced moonlight + warm sodium city bounce for readable faces & dark clothes without flattening contrast
-    const hemi = new THREE.HemisphereLight("#9ec4e4", "#6e5242", 1.48);
+    // Cool overcast skylight above, warm street bounce below; the lamps do the rest.
+    const hemi = new THREE.HemisphereLight("#7f9ccc", "#5a4436", 0.95);
+    hemi.layers.enable(REFLECT_LAYER);
     this.scene.add(hemi);
 
-    const moon = new THREE.DirectionalLight("#c2dcf4", 1.25);
-    moon.position.set(-28, 42, 24);
+    const moon = new THREE.DirectionalLight("#a9c4f0", 0.95);
+    moon.layers.enable(REFLECT_LAYER);
     moon.castShadow = true;
-    moon.shadow.normalBias = 0.025;
-    moon.shadow.bias = -0.0003;
-    moon.shadow.mapSize.set(512, 512);
-    moon.shadow.camera.near = 8;
-    moon.shadow.camera.far = 110;
-    const sc = 28;
+    moon.shadow.normalBias = 0.035;
+    moon.shadow.bias = -0.0002;
+    moon.shadow.radius = 2;
+    moon.shadow.mapSize.set(1024, 1024);
+    moon.shadow.camera.near = 4;
+    moon.shadow.camera.far = 90;
+    const sc = 24;
     moon.shadow.camera.left = -sc;
     moon.shadow.camera.right = sc;
     moon.shadow.camera.top = sc;
@@ -113,9 +146,12 @@ export class NoorabadRenderer implements RendererPort {
     this.scene.add(moon, moon.target);
 
     this.env = buildNoorabadEnvironment();
-    this.scene.add(this.env.root);
-    this.scene.add(buildWetReflectionStreaks());
-    this.scene.add(this.weatherFx.group, this.impactFx.group, this.contactShadows);
+    this.lampPool = new LampLightPool(this.env.lamps);
+    this.menu = new MenuStage();
+    this.scene.add(this.env.root, this.sky, this.skyline, ...this.lampPool.lights);
+    this.dynamicGroup.add(this.propRenderer.group, this.vehicleFx.group);
+    this.scene.add(this.actorGroup, this.dynamicGroup, this.menu.group);
+    this.scene.add(this.fx.group, this.contactShadows);
 
     this.jeepVis = buildJeepVisual();
     this.scene.add(this.jeepVis.root);
@@ -126,7 +162,7 @@ export class NoorabadRenderer implements RendererPort {
     this.container = container;
     try {
       const canvas = document.createElement("canvas");
-      const gl = canvas.getContext("webgl2");
+      const gl = canvas.getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
       if (!gl) {
         this.unsupported = true;
         container.innerHTML = `<div class="compat-error"><h2>WebGL2 Required</h2><p>Reel Run — Aakhri Show requires a browser with WebGL2 support. Please update your browser or enable hardware acceleration.</p></div>`;
@@ -134,19 +170,19 @@ export class NoorabadRenderer implements RendererPort {
       }
       this.renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false, powerPreference: "high-performance" });
       this.gpuTimer = new GpuTimer(gl);
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * this.renderScale);
+      this.renderer.info.autoReset = false;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0) * this.renderScale);
       this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.44;
-      // Keep image-based lighting local to reflective surfaces.
-      this.envMapTex = buildNightCityEnvMap(this.renderer);
-      this.scene.environment = null;
-      this.env.roadMat.envMap = this.envMapTex;
-      applyJeepEnvMap(this.jeepVis, this.envMapTex);
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.envMapTex = buildSkyEnvironment(this.renderer);
+      this.scene.environment = this.envMapTex;
+      this.scene.environmentIntensity = 1.0;
+      this.post = new PostPipeline(this.renderer);
+      loadSurfaceTextures(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()));
       container.innerHTML = "";
       container.appendChild(this.renderer.domElement);
+      this.applyQuality(this.currentTier, this.renderScale, this.reducedShake);
     } catch {
       this.unsupported = true;
       container.innerHTML = `<div class="compat-error"><h2>Unable to Initialize 3D Graphics</h2><p>Your device could not start WebGL2.</p></div>`;
@@ -155,27 +191,49 @@ export class NoorabadRenderer implements RendererPort {
 
   /** Compiles every shader while the menu is up, so the first gameplay frame does not freeze. */
   async prewarm(): Promise<void> {
-    if (!this.renderer) return;
-    await this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
+    const renderer = this.renderer;
+    if (!renderer || !this.post) return;
+    // Vehicles that only appear later share these programs.
+    const sample = buildPursuitUnitMesh({
+      id: "prewarm", service: "police", kind: "jeep", position: { x: 0, y: 0, z: 0 }, yaw: 0, speed: 0, isObserver: false,
+      sightRange: 0, sightHalfAngleRad: 0, canSeePlayer: false, arrestProgress: 0, cellId: "naaz", active: true
+    });
+    this.scene.add(sample);
+    // Programs depend on the render target's colour space, so compile against the real one.
+    renderer.setRenderTarget(this.post.target);
+    const compiled = renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
+    renderer.setRenderTarget(null);
+    await compiled;
+    this.scene.remove(sample);
+    await this.post.prewarm();
   }
 
   applyQuality(tier: QualityTier, renderScale: number, reducedShake: boolean): void {
     this.currentTier = tier;
     this.renderScale = renderScale;
     this.reducedShake = reducedShake;
-    if (this.renderer && this.container) {
-      const dprCap = tier === "high" ? 1.5 : tier === "medium" ? 1.0 : 0.85;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * renderScale);
-      // Keep envMap permanently bound and shadowMap.type fixed so medium <-> high tier changes
-      // NEVER invalidate shaders or trigger mid-drive HLSL recompiles!
-      this.env.roadMat.envMapIntensity = tier === "low" ? 0 : 0.72;
-      this.renderer.shadowMap.enabled = tier !== "low";
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this.moonLight.castShadow = tier !== "low";
-      this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+    this.env.setTier(tier);
+    this.fx.setQuality(tier);
+    if (!this.renderer || !this.post) return;
+    const dprCap = tier === "high" ? 1.0 : tier === "medium" ? 0.9 : 0.85;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * renderScale);
+    // Shadows stay compiled into every shader; lower tiers only shrink or freeze the map.
+    const shadow = this.moonLight.shadow;
+    const mapSize = tier === "low" ? 256 : 1024;
+    if (shadow.mapSize.x !== mapSize) {
+      shadow.mapSize.set(mapSize, mapSize);
+      shadow.map?.dispose();
+      shadow.map = null;
     }
-    this.env.setRainDensity(tier === "high" ? 1.0 : tier === "medium" ? 0.6 : 0.3);
-    this.weatherFx.setQuality(tier);
+    shadow.intensity = tier === "low" ? 0 : 0.85;
+    this.post.setQuality(tier);
+    this.reflection.setScale(tier === "high" ? 0.34 : tier === "medium" ? 0.25 : 0);
+    if (this.container) this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+  }
+
+  /** Garage paint for the player's jeep; null restores the factory red. */
+  setJeepPaint(hex: string | null): void {
+    setJeepVisualPaint(this.jeepVis, hex);
   }
 
   addOrbitDelta(dx: number, dy: number): void {
@@ -193,12 +251,15 @@ export class NoorabadRenderer implements RendererPort {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+    const buffer = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.post?.setSize(buffer.x, buffer.y);
     this.renderer.domElement.style.width = "100%";
     this.renderer.domElement.style.height = "100%";
   }
 
   render(snapshot: SimulationSnapshot, _alpha: number): void {
     if (this.unsupported || !this.renderer) return;
+    this.leaveMenu();
 
     const timeSec = snapshot.activeTimeSec;
     const dt = THREE.MathUtils.clamp(timeSec - this.lastFrameTime, 0, 0.1);
@@ -220,7 +281,12 @@ export class NoorabadRenderer implements RendererPort {
 
     const profT0 = performance.now();
     // Update hero jeep & compute live world-space IK rim targets (10 o'clock & 2 o'clock on steering wheel!)
-    updateJeepVisual(this.jeepVis, snapshot.jeep);
+    updateJeepVisual(this.jeepVis, snapshot.jeep, timeSec);
+    this.rig.addEvents(snapshot.lastEvents);
+    for (const event of snapshot.lastEvents) {
+      if (event.type !== "VehicleImpact") continue;
+      this.fx.impact(event.position.x, event.position.y + 0.7, event.position.z, event.strength, event.with !== "prop");
+    }
 
     if (bridge) {
       this.jeepVis.root.position.set(filmX, 0, -86);
@@ -284,10 +350,10 @@ export class NoorabadRenderer implements RendererPort {
           if (upgraded) {
             this.upgradeQueue.delete(actor.id);
             this.pendingRigs.delete(actor.id);
-            this.scene.remove(rig.root);
+            this.actorGroup.remove(rig.root);
             rig = upgraded;
             this.humanRigs.set(actor.id, rig);
-            this.scene.add(rig.root);
+            this.actorGroup.add(rig.root);
             gltfCreatedThisFrame++;
           }
         } else if (upKey && this.castLib.isFailed(upKey)) {
@@ -313,7 +379,7 @@ export class NoorabadRenderer implements RendererPort {
         }
         if (!rig) continue;
         this.humanRigs.set(actor.id, rig);
-        this.scene.add(rig.root);
+        this.actorGroup.add(rig.root);
       }
       const driver = actor.seat === "driver" || actor.id === "lead.kabir" && bridge;
       rig.root.visible = (!bridge && !insert) || driver;
@@ -323,7 +389,7 @@ export class NoorabadRenderer implements RendererPort {
         if (actor.injured && !actor.protected && actor.impactTime !== undefined) {
           if (!this.seenInjuredEntities.has(actor.id)) {
             this.seenInjuredEntities.add(actor.id);
-            this.impactFx.spawnImpact(actor.position, actor.impactVel);
+            this.fx.dust(actor.position.x, 0.3, actor.position.z);
           }
         } else if (!actor.injured) {
           this.seenInjuredEntities.delete(actor.id);
@@ -341,16 +407,14 @@ export class NoorabadRenderer implements RendererPort {
         if (distance > 12 && snapshot.tick % 2) continue;
       }
       let effectiveActor = actor;
-      if (bridge || (actor.pose === "sit" && actor.inVehicle)) {
-        // Ride the suspension with the chassis, keeping seated hands on the moving wheel.
-        if (bridge) this.seatWorld.set(-0.46, 0.72, 0.1);
-        else {
-          this.seatWorld.copy(actor.position);
-          this.jeepVis.root.worldToLocal(this.seatWorld);
-        }
+      const seated = bridge || (actor.pose === "sit" && actor.inVehicle);
+      if (seated) {
+        // Seats are fixed in the jeep's own frame, so riders follow suspension, pitch and roll.
+        const seat = bridge ? "driver" : actor.seat ?? "driver";
+        const offset = JEEP_SEAT_OFFSETS[seat];
+        this.seatWorld.set(offset.x, offset.y, offset.z);
         this.jeepVis.chassis.localToWorld(this.seatWorld);
-        effectiveActor = { ...actor, position: this.seatWorld, pose: "sit",
-          seat: bridge ? "driver" : actor.seat, yaw: bridge ? -Math.PI / 2 : actor.yaw };
+        effectiveActor = { ...actor, position: this.seatWorld, pose: "sit", seat, yaw: bridge ? -Math.PI / 2 : actor.yaw };
       }
       if ("isGltf" in rig) {
         let mirrorBlend = 0;
@@ -371,7 +435,8 @@ export class NoorabadRenderer implements RendererPort {
           mirrorBlend,
           tapOffset,
           wink,
-          speaking: actor.role === "lead" && this.speaker === actor.name
+          speaking: actor.role === "lead" && this.speaker === actor.name,
+          rootQuat: seated ? this.jeepVis.chassis.getWorldQuaternion(this.jeepQuat) : undefined
         });
       } else {
         updateHumanRig(rig, effectiveActor, timeSec);
@@ -390,33 +455,45 @@ export class NoorabadRenderer implements RendererPort {
     this.contactShadows.instanceMatrix.needsUpdate = true;
     for (const [id, rig] of this.humanRigs) {
       if (!activeActorIds.has(id)) {
-        this.scene.remove(rig.root);
+        this.actorGroup.remove(rig.root);
         this.humanRigs.delete(id);
         this.pendingRigs.delete(id);
       }
     }
 
-    // Sync traffic (empty in Phase 16 — remove any stale meshes cleanly)
+    // Sync traffic, removing stale meshes
     const activeTrafficIds = new Set<string>();
+    this.vehicleFx.begin();
     for (const tv of snapshot.traffic) {
       activeTrafficIds.add(tv.id);
       let mesh = this.trafficMeshes.get(tv.id);
       if (!mesh) {
         mesh = buildTrafficMesh(tv);
         this.trafficMeshes.set(tv.id, mesh);
-        this.scene.add(mesh);
+        this.dynamicGroup.add(mesh);
       }
-      mesh.position.set(tv.position.x, 0, tv.position.z);
-      mesh.rotation.y = tv.yaw;
+      if (tv.rotation) {
+        mesh.position.set(tv.position.x, tv.position.y, tv.position.z);
+        mesh.quaternion.set(tv.rotation.x, tv.rotation.y, tv.rotation.z, tv.rotation.w).normalize();
+      } else {
+        mesh.position.set(tv.position.x, 0, tv.position.z);
+        mesh.rotation.set(0, tv.yaw, 0);
+      }
       const blink = Math.floor(timeSec * 2.5) % 2 === 0;
       const indL = mesh.getObjectByName("indL");
       const indR = mesh.getObjectByName("indR");
       if (indL) indL.visible = tv.indicator === "left" && blink;
       if (indR) indR.visible = tv.indicator === "right" && blink;
+      // Lost in the fog: skip it. Only near vehicles are worth a place in the shadow map.
+      const range = Math.hypot(tv.position.x - this.lastCamPos.x, tv.position.z - this.lastCamPos.z);
+      mesh.visible = range < 120;
+      mesh.children[0].castShadow = range < 30;
+      if (mesh.visible) this.vehicleFx.add(mesh);
     }
+    this.vehicleFx.end();
     for (const [id, mesh] of this.trafficMeshes) {
       if (!activeTrafficIds.has(id)) {
-        this.scene.remove(mesh);
+        this.dynamicGroup.remove(mesh);
         this.trafficMeshes.delete(id);
       }
     }
@@ -427,7 +504,7 @@ export class NoorabadRenderer implements RendererPort {
       if (!mesh) {
         mesh = buildWildlifeMesh(w);
         this.wildlifeMeshes.set(w.id, mesh);
-        this.scene.add(mesh);
+        this.dynamicGroup.add(mesh);
       }
       mesh.position.set(w.position.x, w.position.y, w.position.z);
       mesh.rotation.y = w.yaw;
@@ -435,7 +512,7 @@ export class NoorabadRenderer implements RendererPort {
         if (w.injured) {
           if (!this.seenInjuredEntities.has(w.id)) {
             this.seenInjuredEntities.add(w.id);
-            this.impactFx.spawnImpact(w.position, w.impactVel);
+            this.fx.dust(w.position.x, 0.3, w.position.z);
           }
         } else {
           this.seenInjuredEntities.delete(w.id);
@@ -497,16 +574,25 @@ export class NoorabadRenderer implements RendererPort {
       if (!mesh) {
         mesh = buildPursuitUnitMesh(u);
         this.pursuitMeshes.set(u.id, mesh);
-        this.scene.add(mesh);
+        this.dynamicGroup.add(mesh);
       }
-      mesh.position.set(u.position.x, 0, u.position.z);
-      mesh.rotation.y = u.yaw + (u.sweepAngle ?? 0);
+      if (u.rotation) {
+        mesh.position.set(u.position.x, u.position.y, u.position.z);
+        mesh.quaternion.set(u.rotation.x, u.rotation.y, u.rotation.z, u.rotation.w).normalize();
+      } else {
+        mesh.position.set(u.position.x, 0, u.position.z);
+        mesh.rotation.set(0, u.yaw + (u.sweepAngle ?? 0), 0);
+      }
       const flash = Math.floor(timeSec * 6.5) % 2 === 0;
       const beaconL = mesh.getObjectByName("beaconL") as THREE.Mesh | undefined;
       const beaconR = mesh.getObjectByName("beaconR") as THREE.Mesh | undefined;
       if (beaconL && beaconR) {
-        (beaconL.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0xff2b2b : 0x3b1216);
-        (beaconR.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0x102244 : 0x2b8aff);
+        (beaconL.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0xff2b2b : 0x3b1216).multiplyScalar(flash ? 7 : 1);
+        (beaconR.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0x102244 : 0x2b8aff).multiplyScalar(flash ? 1 : 7);
+        const poolL = mesh.getObjectByName("beaconLPool");
+        const poolR = mesh.getObjectByName("beaconRPool");
+        if (poolL) poolL.visible = flash && !u.wrecked;
+        if (poolR) poolR.visible = !flash && !u.wrecked;
       }
       const siren = mesh.getObjectByName("siren") as THREE.Mesh | undefined;
       if (siren) {
@@ -522,10 +608,12 @@ export class NoorabadRenderer implements RendererPort {
     }
     for (const [id, mesh] of this.pursuitMeshes) {
       if (!activeUnitIds.has(id)) {
-        this.scene.remove(mesh);
+        this.dynamicGroup.remove(mesh);
         this.pursuitMeshes.delete(id);
       }
     }
+
+    this.propRenderer.update(snapshot.props);
 
     // Ambient rotating props
     this.env.ceilingFan.rotation.y = timeSec * 1.4;
@@ -537,11 +625,9 @@ export class NoorabadRenderer implements RendererPort {
     const jeep = snapshot.jeep;
     const focus = snapshot.playerOnFoot ? snapshot.playerTransform.position : jeep.position;
     const yaw = snapshot.playerOnFoot ? snapshot.playerTransform.yaw : jeep.yaw;
-    const desiredPos = new THREE.Vector3();
-    const desiredTarget = new THREE.Vector3();
-
-    const shake = this.reducedShake ? 0 : Math.min(0.04, Math.abs(jeep.suspensionVel) * 0.015);
-    const shakeY = shake * Math.sin(timeSec * 28);
+    const desiredPos = this.desiredPos;
+    const desiredTarget = this.desiredTarget;
+    let chasing = false;
 
     if (bridge) {
       desiredPos.set(80+t*1.6,1.38,-87.6);
@@ -596,19 +682,8 @@ export class NoorabadRenderer implements RendererPort {
         desiredPos.z = THREE.MathUtils.lerp(focus.z, desiredPos.z, 0.65);
       }
     } else {
-      // Default slightly raised rear chase view with clear near kerb (bounded orbit)
-      const dist = snapshot.cameraMode === "orbit" ? 7.8 : 7.0;
-      const camYaw = yaw + this.orbitYaw;
-      desiredPos.set(
-        jeep.position.x - Math.sin(camYaw) * dist,
-        3.25 + (this.orbitPitch - 0.28) * 4.5 + shakeY,
-        jeep.position.z - Math.cos(camYaw) * dist
-      );
-      desiredTarget.set(
-        jeep.position.x + Math.sin(yaw) * 4.5,
-        1.15,
-        jeep.position.z + Math.cos(yaw) * 4.5
-      );
+      chasing = true;
+      this.rig.chase(jeep, dt, this.orbitYaw, this.orbitPitch, snapshot.cameraMode === "orbit", desiredPos, desiredTarget);
     }
 
     // Clamp camera above ground & smooth follow
@@ -619,15 +694,33 @@ export class NoorabadRenderer implements RendererPort {
     }
     this.lastView = view;
     const follow = 1 - Math.pow(0.82, dt * 60);
-    this.lastCamPos.lerp(desiredPos, follow);
+    this.lastCamPos.lerp(desiredPos, chasing ? 1 - Math.pow(0.78, dt * 60) : follow);
     this.lastCamTarget.lerp(desiredTarget, follow);
     this.camera.position.copy(this.lastCamPos);
+    // Keep a clear line to the jeep. Scripted shots are placed by hand.
+    if (chasing || snapshot.playerOnFoot) this.avoidWalls(focus.x, focus.z, dt);
+    // Ride up over any vehicle that has tucked in between the lens and the jeep.
+    let blocked = 0;
+    if (chasing) {
+      const ax = this.camera.position.x;
+      const az = this.camera.position.z;
+      const dx = jeep.position.x - ax;
+      const dz = jeep.position.z - az;
+      const span = dx * dx + dz * dz || 1;
+      for (const list of [snapshot.pursuit.units, snapshot.traffic]) {
+        for (const v of list) {
+          const t = THREE.MathUtils.clamp(((v.position.x - ax) * dx + (v.position.z - az) * dz) / span, 0, 1);
+          if (t > 0.72) continue;
+          const gap = Math.hypot(ax + dx * t - v.position.x, az + dz * t - v.position.z);
+          blocked = Math.max(blocked, THREE.MathUtils.clamp((3.4 - gap) / 1.4, 0, 1));
+        }
+      }
+    }
+    this.vehicleLift += (blocked - this.vehicleLift) * (1 - Math.exp(-dt * (blocked > this.vehicleLift ? 9 : 2.5)));
+    this.camera.position.y += this.vehicleLift * 2.1;
     this.camera.lookAt(this.lastCamTarget);
-
-    // Keep the shadow frustum centered on the player, including on foot.
-    this.tmpLandmark.set(focus.x, 0, focus.z);
-    this.moonLight.target.position.copy(this.tmpLandmark);
-    this.moonLight.position.set(focus.x - 24, 38, focus.z + 20);
+    this.rig.update(this.camera, jeep, dt, chasing, this.reducedShake);
+    this.rig.shake(this.camera, jeep, timeSec, this.reducedShake);
 
     // Distance-cull far static district prop groups (collisions/raycasts remain authoritative in world data!)
     if (this.shot !== "balcony_reveal" && !bridge) {
@@ -639,41 +732,17 @@ export class NoorabadRenderer implements RendererPort {
       for (const cg of this.env.cullGroups) cg.group.visible = true;
     }
 
-    // Rain streaks, batched tyre spray, impact burst & ground rain splash rings
-    this.env.updateRain(dt, snapshot.rainIntensity, this.lastCamTarget);
-    this.weatherFx.update(
-      dt,
-      snapshot.rainIntensity,
-      jeep.position,
-      jeep.yaw,
-      jeep.speed,
-      this.lastCamTarget,
-      this.camera.position
-    );
-    this.impactFx.update(dt, this.camera.position);
-
-    const profRenderStart = performance.now();
-    this.gpuTimer?.begin();
-    this.renderer.render(this.scene, this.camera);
-    this.gpuTimer?.end();
-    const profEnd = performance.now();
-    const gpuMs = this.gpuTimer?.lastMs ?? null;
-    this.workMs = gpuMs === null ? null : Math.max(gpuMs, profEnd - profT0);
-    const profPrev = (window as unknown as Record<string, Record<string, number>>).__REEL_RUN_PROF__;
-    const totalMs = profEnd - profT0;
-    if (!profPrev || totalMs > (profPrev.worstTotalMs ?? 0)) {
-      (window as unknown as Record<string, unknown>).__REEL_RUN_PROF__ = {
-        worstTotalMs: Number(totalMs.toFixed(2)),
-        worstActorsMs: Number((profActorsDone - profT0).toFixed(2)),
-        worstFxMs: Number((profRenderStart - profActorsDone).toFixed(2)),
-        worstGlRenderMs: Number((profEnd - profRenderStart).toFixed(2)),
-        lastTotalMs: Number(totalMs.toFixed(2)),
-        lastGlRenderMs: Number((profEnd - profRenderStart).toFixed(2))
-      };
-    } else {
-      profPrev.lastTotalMs = Number(totalMs.toFixed(2));
-      profPrev.lastGlRenderMs = Number((profEnd - profRenderStart).toFixed(2));
-    }
+    this.fx.update(dt, this.camera.position, snapshot.rainIntensity, {
+      x: jeep.position.x,
+      z: jeep.position.z,
+      yaw: jeep.yaw,
+      speed: jeep.speed,
+      slip: jeep.slip ?? (jeep.handbrake > 0.5 && Math.abs(jeep.speed) > 5 ? 3 : 0),
+      drifting: jeep.drifting ?? false,
+      damage: jeep.damage ?? 0
+    });
+    this.lampPool.update(focus.x, focus.z, dt);
+    this.drawFrame(timeSec, snapshot.rainIntensity, focus, this.rig.blur, 0, profT0, profActorsDone);
 
     const pursuitVehicles = snapshot.pursuit.units.filter((u) => u.active && u.kind === "jeep").length;
     // Lightweight stats hook for real profiling/verification
@@ -690,9 +759,168 @@ export class NoorabadRenderer implements RendererPort {
       physicsBackend: this.physicsBackend,
       tier: this.currentTier,
       renderScale: this.renderScale,
-      gpuMs: gpuMs === null ? null : Number(gpuMs.toFixed(2)),
-      cpuMs: Number(totalMs.toFixed(2))
+      gpuMs: this.gpuTimer?.lastMs == null ? null : Number(this.gpuTimer.lastMs.toFixed(2)),
+      cpuMs: Number((performance.now() - profT0).toFixed(2))
     };
+  }
+
+  private drawFrame(
+    timeSec: number,
+    rainIntensity: number,
+    focus: { x: number; z: number },
+    blur: number,
+    leftShade: number,
+    profT0: number,
+    profActorsDone: number
+  ): void {
+    const renderer = this.renderer!;
+    const post = this.post!;
+    worldUniforms.uTime.value = timeSec % 3600;
+    worldUniforms.uRain.value = rainIntensity;
+    this.sky.material.uniforms.uTime.value = timeSec % 3600;
+    this.skyline.position.set(this.camera.position.x, 0, this.camera.position.z);
+
+    // Move the shadow box in whole texels so edges do not crawl.
+    const texel = 48 / this.moonLight.shadow.mapSize.x;
+    this.focusPoint.set(Math.round(focus.x / texel) * texel, 0, Math.round(focus.z / texel) * texel);
+    this.moonLight.target.position.copy(this.focusPoint);
+    this.moonLight.position.copy(this.focusPoint).addScaledVector(MOON_DIR, 45);
+    this.moonLight.shadow.autoUpdate = this.currentTier !== "low" || !this.moonLight.shadow.map;
+
+    const profRenderStart = performance.now();
+    renderer.info.reset();
+    this.gpuTimer?.begin();
+    const size = post.target;
+    this.reflection.render(renderer, this.scene, this.camera, size.width, size.height);
+    post.render(this.scene, this.camera, { timeSec, blur, leftShade, exposure: 1.35 });
+    this.gpuTimer?.end();
+    const profEnd = performance.now();
+    const gpuMs = this.gpuTimer?.lastMs ?? null;
+    this.workMs = gpuMs === null ? null : Math.max(gpuMs, profEnd - profT0);
+    const store = window as unknown as Record<string, Record<string, number>>;
+    const prev = store.__REEL_RUN_PROF__;
+    const totalMs = Number((profEnd - profT0).toFixed(2));
+    const glMs = Number((profEnd - profRenderStart).toFixed(2));
+    if (!prev || totalMs > (prev.worstTotalMs ?? 0)) {
+      store.__REEL_RUN_PROF__ = {
+        worstTotalMs: totalMs,
+        worstActorsMs: Number((profActorsDone - profT0).toFixed(2)),
+        worstFxMs: Number((profRenderStart - profActorsDone).toFixed(2)),
+        worstGlRenderMs: glMs,
+        lastTotalMs: totalMs,
+        lastGlRenderMs: glMs
+      };
+    } else {
+      prev.lastTotalMs = totalMs;
+      prev.lastGlRenderMs = glMs;
+    }
+  }
+
+  /**
+   * If a wall is behind the jeep, swing the camera round it to the clearest side. Only what is left
+   * over is taken up by moving closer, and the lens never climbs high enough to meet a canopy.
+   */
+  private avoidWalls(x: number, z: number, dt: number): void {
+    const anchor = this.anchor.set(x, 1.7, z);
+    const offset = this.boom.copy(this.camera.position).sub(anchor);
+    const clearance = (angle: number) => {
+      this.probe.copy(offset).applyAxisAngle(THREE.Object3D.DEFAULT_UP, angle).add(anchor);
+      return firstSolidHit(anchor, this.probe, this.env.solids, 0.9);
+    };
+    let want = 0;
+    if (clearance(0) < 0.8) {
+      let best = -Infinity;
+      for (const angle of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6]) {
+        // Prefer small swings, and the side already chosen, so the view does not flip about.
+        const score = Math.min(0.85, clearance(angle)) - Math.abs(angle) * 0.07 - Math.abs(angle - this.swing) * 0.05;
+        if (score > best) {
+          best = score;
+          want = angle;
+        }
+      }
+    }
+    this.swing += (want - this.swing) * (1 - Math.exp(-dt * 3.5));
+    const hit = clearance(this.swing);
+    this.camera.position.copy(this.probe);
+    if (hit < 1) {
+      this.camera.position.lerpVectors(anchor, this.probe, Math.max(0.3, hit - 0.03));
+      this.camera.position.y = Math.min(3.2, this.camera.position.y + (1 - hit) * 0.9);
+    }
+  }
+
+  private leaveMenu(): void {
+    if (!this.menuActive) return;
+    this.menuActive = false;
+    this.menu.group.visible = false;
+    if (this.menuDriver) this.menuDriver.root.visible = false;
+    this.actorGroup.visible = this.dynamicGroup.visible = this.contactShadows.visible = true;
+    this.camera.clearViewOffset();
+    this.rig.reset();
+    this.swing = this.vehicleLift = 0;
+    this.lastView = "";
+  }
+
+  /**
+   * Cinematic home-page backdrop: the hero jeep waiting on a wet neon street in the rain.
+   * Safe to call before any character model has arrived.
+   */
+  renderMenu(timeSec: number, dt: number): void {
+    if (this.unsupported || !this.renderer || !this.post) return;
+    const profT0 = performance.now();
+    if (!this.menuActive) {
+      this.menuActive = true;
+      this.menu.group.visible = true;
+      this.actorGroup.visible = this.dynamicGroup.visible = this.contactShadows.visible = false;
+      for (const cg of this.env.cullGroups) cg.group.visible = true;
+      this.renderer.domElement.style.filter = "";
+      this.camera.fov = 46;
+      this.camera.updateProjectionMatrix();
+    }
+    // Keep the jeep in the right half; the left stays calm for the title and buttons.
+    const w = this.post.target.width;
+    const h = this.post.target.height;
+    this.camera.setViewOffset(w, h, -w * (this.camera.aspect > 1.1 ? 0.2 : 0), 0, w, h);
+
+    updateJeepVisual(this.jeepVis, {
+      plate: "NB 04 2711",
+      position: { x: MENU_SPOT.x, y: 0, z: MENU_SPOT.z }, yaw: MENU_SPOT.yaw, speed: 0, steerAngle: 0.32, angularVel: 0,
+      suspensionY: Math.sin(timeSec * 31) * 0.0025, suspensionVel: 0, pitch: 0, roll: 0, throttle: 0, brake: 0, handbrake: 1,
+      headlightsOn: true, mapLampOn: false, mirrorTilted: false, mirrorNotchPressed: false, dashOpen: false, bonnetOpen: false,
+      earthStrapTight: true, starterReady: true, plateInspected: false, chippedCornerVisible: true, rearDoorOpen: false,
+      seats: { driver: "kabir", front_passenger: null, rear_left: null }, dryCaseHasSix: false, dryCaseHasB2: false,
+      engineRpm: 800, wheelSpin: 0, braking: false, reversing: false
+    }, timeSec);
+    this.jeepVis.root.updateMatrixWorld(true);
+    this.updateMenuDriver(timeSec);
+    this.menu.update(timeSec);
+    this.menu.camera(timeSec, this.desiredPos, this.desiredTarget);
+    this.camera.position.copy(this.desiredPos);
+    this.camera.lookAt(this.desiredTarget);
+    this.fx.update(dt, this.camera.position, 0.75, null);
+    this.lampPool.update(MENU_SPOT.x, MENU_SPOT.z, dt);
+    this.drawFrame(timeSec, 0.75, MENU_SPOT, 0, 0.68, profT0, profT0);
+  }
+
+  private updateMenuDriver(timeSec: number): void {
+    if (!this.menuHeroRequested) {
+      this.menuHeroRequested = true;
+      void this.castLib.preloadHero();
+    }
+    const offset = JEEP_SEAT_OFFSETS.driver;
+    this.seatWorld.set(offset.x, offset.y, offset.z);
+    this.jeepVis.chassis.localToWorld(this.seatWorld);
+    const actor = this.menu.driver(this.seatWorld, timeSec);
+    if (!this.menuDriver && this.castLib.hasModel("kabir_hero")) {
+      this.menuDriver = this.castLib.instantiate(actor);
+      if (this.menuDriver) this.scene.add(this.menuDriver.root);
+    }
+    if (!this.menuDriver) return;
+    this.menuDriver.root.visible = true;
+    this.wheel10World.set(0.156, 0.09, 0);
+    this.wheel2World.set(-0.156, 0.09, 0);
+    this.jeepVis.steeringWheel.localToWorld(this.wheel10World);
+    this.jeepVis.steeringWheel.localToWorld(this.wheel2World);
+    updateGltfHumanRig(this.menuDriver, actor, timeSec, { wheelLeftWorld: this.wheel10World, wheelRightWorld: this.wheel2World });
   }
 
   dispose(): void {
@@ -700,12 +928,14 @@ export class NoorabadRenderer implements RendererPort {
     this.contactShadows.material.map?.dispose();
     this.contactShadows.material.dispose();
     this.contactShadows.dispose();
-    this.impactFx.dispose();
     this.humanRigs.clear();
     this.trafficMeshes.clear();
     this.wildlifeMeshes.clear();
     this.pursuitMeshes.clear();
-    applyJeepEnvMap(this.jeepVis, null);
+    this.post?.dispose();
+    this.post = null;
+    this.reflection.dispose();
+    this.scene.environment = null;
     this.envMapTex?.dispose();
     this.envMapTex = null;
     this.renderer?.dispose();

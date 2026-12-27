@@ -103,6 +103,8 @@ function bootstrap(): void {
   });
 
   hud = createHud(root, app);
+  // Lets playtest scripts stage a situation. Vite drops this from production builds.
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__REEL_RUN_APP__ = app;
   bindHudControls(root, app);
   retryAudio.addEventListener("click", () => {
     retryAudio.blur();
