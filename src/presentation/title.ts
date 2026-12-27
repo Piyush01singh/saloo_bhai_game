@@ -1,0 +1,57 @@
+import type { Chapter } from "../contracts";
+import type { AppMeta, GameApp } from "../app/gameApp";
+import "./title.css";
+
+export function renderTitle(root: HTMLElement, app: GameApp, meta: AppMeta, chapters: readonly Chapter[]): void {
+  const ready = chapters.filter(ch => meta.unlockedChapters.includes(ch.id));
+  const next = ready.find(ch => ch.id === meta.resumeChapter) ??
+    ready.find(ch => !meta.completedChapters.includes(ch.id));
+  const list = chapters.map(ch => {
+    const state = meta.completedChapters.includes(ch.id) ? "Replay" : ch.id === meta.resumeChapter ? "Continue"
+      : ready.includes(ch) ? "Play" : "Locked";
+    return `<button data-ch="${ch.id}" ${state === "Locked" ? "disabled" : ""}>
+      <span>${ch.title}<small lang="hi">${ch.titleHi}</small></span><b>${state}</b></button>`;
+  }).join("");
+  root.innerHTML = `<main class="title-screen">
+    <section class="title-intro">
+      <div class="timecode"><i></i> NOORABAD &nbsp; / &nbsp; 11:30 PM</div>
+      <h1>REEL RUN</h1>
+      <div class="subtitle-logo"><span>AAKHRI SHOW</span><em lang="hi">आख़िरी शो</em></div>
+      <p>The screen goes blank at Naaz Cinema.<br>The missing reel holds a clue to your father's last stunt.</p>
+      <button class="play-story" ${meta.loading ? "disabled" : ""}>
+        <span aria-hidden="true">▶</span>
+        ${meta.loading ? "Loading…" : !next ? "Replay story" : meta.resumeChapter || meta.completedChapters.length ? "Continue" : "Start story"}
+      </button>
+      <div class="title-links"><button id="browse">Chapters</button><b>·</b>
+        <button id="freeDriveBtn">Free drive</button><b>·</b><button id="controls">Controls</button></div>
+    </section>
+    <section class="title-panel" hidden></section>
+  </main>`;
+  const intro = root.querySelector<HTMLElement>(".title-intro")!;
+  const panel = root.querySelector<HTMLElement>(".title-panel")!;
+  function panelView(title: string, body: string) {
+    intro.hidden = true;
+    panel.hidden = false;
+    panel.innerHTML = `<button id="titleBack">← Main menu</button><h2>${title}</h2>${body}`;
+    panel.querySelector("#titleBack")!.addEventListener("click", () => {
+      intro.hidden = false;
+      panel.hidden = true;
+    });
+  }
+  root.querySelector(".play-story")!.addEventListener("click", () =>
+    app.startChapter(next?.id ?? chapters[0].id, { replay: !next }));
+  root.querySelector("#freeDriveBtn")!.addEventListener("click", () => app.startFreeDrive());
+  root.querySelector("#controls")!.addEventListener("click", () => panelView("Controls", `
+    <dl><dt>Arrows / WASD</dt><dd>Walk, drive, brake/reverse &amp; steer</dd><dt>Shift / Space</dt><dd>Jog / handbrake</dd>
+    <dt>Enter / E</dt><dd>Board/exit jeep &amp; interact</dd><dt>C / drag</dt><dd>Camera / look around</dd>
+    <dt>Esc</dt><dd>Pause, settings and resume</dd>
+    <dt>F / H</dt><dd>Equip / stow on foot</dd><dt>Right + left click</dt><dd>Aim and fire</dd></dl>
+    <p>Keep left. The gold ring marks your goal. On the way back, orange leads through the market and green crosses the forest bridge.</p>`));
+  root.querySelector("#browse")!.addEventListener("click", () => {
+    panelView("Chapters", list);
+    panel.querySelectorAll<HTMLButtonElement>("[data-ch]").forEach(btn => btn.addEventListener("click", () => {
+      const id = btn.dataset.ch!;
+      app.startChapter(id, { replay: meta.completedChapters.includes(id) });
+    }));
+  });
+}

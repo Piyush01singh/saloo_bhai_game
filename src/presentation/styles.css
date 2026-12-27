@@ -69,13 +69,26 @@ html, body, #app {
   gap: 10px;
 }
 
+.controls-hint {
+  font-size: 0.72rem;
+  color: rgba(235, 228, 212, 0.78);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.touch-action {
+  border-color: var(--marigold);
+  color: var(--marigold);
+  font-size: 0.68rem;
+}
+
 .hud-card {
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   border-radius: 10px;
   padding: 8px 12px;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
 }
 
 .objective-box {
@@ -379,7 +392,7 @@ html, body, #app {
   touch-action: none;
 }
 
-@media (hover: none) and (pointer: coarse) {
+@media (pointer: coarse), (max-width: 920px) and (max-height: 520px), (max-width: 540px) {
   .touch-controls {
     display: flex;
   }
@@ -479,4 +492,60 @@ html, body, #app {
   border: 1px solid var(--panel-border);
   border-radius: 6px;
   padding: 4px 8px;
+}
+
+#viewport { touch-action: none; }
+.scene-controls { position:fixed; z-index:20; top:24px; right:20px; }
+.watching { justify-content:flex-end; padding-bottom:6vh; box-shadow:inset 0 4vh #070707, inset 0 -4vh #070707; }
+.watching :is(.hud-top,.hud-bottom-row,.touch-controls) { display:none; }
+.watching .subtitle-bar { padding:12px 26px; border:0; background:#060805d9; }
+.watching .subtitle-en { font-size:1rem; color:white; }
+.watching .subtitle-speaker { text-transform:uppercase; letter-spacing:.13em; }
+.watching .subtitle-size-large .subtitle-en { font-size:1.22rem; }
+.watching .subtitle-size-small .subtitle-en { font-size:.84rem; }
+#hud .hud-card { background:linear-gradient(120deg,#071118f5,#0c181fe6); border-radius:6px; border:1px solid #ffe9c033; }
+#hud .objective-box { border-left:3px solid #ffc460; padding:12px 16px; }
+#hud .mini-map { width:clamp(128px,14vw,210px); height:auto; padding:2px; }
+#hud .mini-map svg { display:block; }
+#hud .prompt-pill { min-height:44px; background:#0b161d; border-radius:6px; }
+#hud .key-cap { color:#101610; background:#ffc460; }
+.hud-layer .btn { min-height:38px; }
+@media(max-width:700px), (max-height:500px) {
+  .controls-hint { display: none; }
+  #hud .mini-map { width:100px; }
+  #hud .objective-box { max-width:52vw; padding:7px; }
+  .objective-sub,.objective-chapter { font-size:.68rem; }
+  .objective-title { font-size:.85rem; }
+  #speedMeta,#hornBtn { display:none; }
+  #hud .speed-gauge { min-width:0; }
+  .speed-num { font-size:1.15rem; }
+  .hud-top-right { flex-wrap:wrap; justify-content:end; }
+  .pursuit-hud { position:absolute; right:12px; top:95px; }
+  .touch-btn { width:46px; height:46px; }
+  .touch-group { gap:5px; }
+  #hud .prompt-pill { font-size:.74rem; padding:6px; }
+  .watching .subtitle-bar { padding:7px; }
+  .watching .subtitle-en { font-size:.85rem; }
+  .scene-controls { top:14px; }
+}
+
+#screening:not([hidden]) { display:grid; position:fixed; inset:0; place-items:center; background:#080807; z-index:5; }
+#screening img { width:100%; max-height:82vh; object-fit:contain; }
+.evidence-image { display:block; width:100%; aspect-ratio:2.4; object-fit:contain; }
+.mask-stage { background:black; }
+.clipping { height:125px; background:url("/bridge.webp") 6% 65% / 150% auto; filter:sepia(.5); margin-bottom:10px; }
+.align-stage.evidence { background:url("/bridge.webp") center / 100% 100%; }
+.align-stage .align-target { inset:26% 24%; border:2px solid #fff; justify-content:space-around; align-items:end; padding:0; }
+.align-target span,.align-overlay { text-shadow:0 1px 3px black; font-weight:bold; }
+.align-stage .align-overlay { width:52%; height:48%; }
+.range-row input { min-height:30px; touch-action:none; }
+#onFootTools { position:fixed; top:45%; right:12px; }
+#app.aiming #viewport::after { content:""; position:absolute; left:50%; top:50%; width:10px; height:10px; transform:translate(-50%,-50%); border:2px solid white; border-radius:50%; box-shadow:0 0 3px black; }
+
+@media (max-width:540px) {
+  #hud .hud-top-right { gap:4px; }
+  #hud .hud-bottom-row { gap:3px; }
+  #hud .speed-gauge { display:none; }
+  .title-links { font-size:.88rem; }
+  #hud .pursuit-hud { max-width:90vw; top:125px; }
 }

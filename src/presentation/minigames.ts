@@ -5,7 +5,13 @@ import type { GameApp } from "../app/gameApp";
  * plus the future Monsoon Postcard arc. Supports both manual interaction and assisted mode.
  */
 export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HTMLElement): boolean {
-  const finish = () => app.completeCurrentStep();
+  const {run, attempt} = app.runner.getState();
+  const finish = () => {
+    const now = app.runner.getState();
+    if (now.run === run && now.attempt === attempt && app.getActiveMinigame() === minigameId) {
+      app.completeCurrentStep();
+    }
+  };
 
   if (minigameId === "plate_compare") {
     root.innerHTML = `
@@ -34,6 +40,7 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
           <div class="title-kicker">Old Studio · Rewind Bench</div>
           <div style="font-size:1.2rem; font-weight:700">Raat Ki Daak · 6 · Bridge to End</div>
           <div class="film-frame-box">
+            <div class="clipping" aria-label="Newspaper photograph cropped to the jeep"></div>
             <div style="color:#eab44c; font-weight:700; font-size:0.86rem;">NEWSPAPER CLIPPING</div>
             <div style="font-weight:800; font-size:1.05rem; margin-top:4px;">STUNT DRIVER LOSES HIS NERVE</div>
             <p style="font-size:0.8rem; color:#c8d3da; margin-top:6px;">
@@ -123,14 +130,12 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
             <div class="title-kicker">${isTrace ? "Raghu Motors" : isBalcony ? "River Ghat" : "Depot Clock"}</div>
             <div style="font-size:1.15rem; font-weight:700">${title}</div>
             <p style="font-size:0.8rem; color:#c8d3da">${desc}</p>
-            <div class="align-stage">
+            <div class="align-stage ${isTrace || isBalcony ? "evidence" : ""}">
               <div class="align-target">
                 <span>${isTrace ? "3rd Girder Finial" : isBalcony ? "Peacock Vane" : "Clock Arch"}</span>
                 <span>${isTrace ? "Striped Canopy" : isBalcony ? "Iron Bracket" : "Water Tank"}</span>
               </div>
-              <div class="align-overlay" style="left:${x - 26}%; top:${y - 24}%; transform:scale(${scale / 100}); border-color:${snapped ? "#4ad48f" : "#eab44c"}">
-                ${snapped ? "ALIGNED ✓" : "OVERLAY"}
-              </div>
+              <div class="align-overlay"></div>
             </div>
             <div class="range-row"><span>Horizontal</span><input id="rx" type="range" min="15" max="85" value="${x}"></div>
             <div class="range-row"><span>Vertical</span><input id="ry" type="range" min="15" max="85" value="${y}"></div>
@@ -142,9 +147,27 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
           </div>
         </div>
       `;
-      root.querySelector("#rx")?.addEventListener("input", (e) => { x = Number((e.target as HTMLInputElement).value); render(); });
-      root.querySelector("#ry")?.addEventListener("input", (e) => { y = Number((e.target as HTMLInputElement).value); render(); });
-      root.querySelector("#rs")?.addEventListener("input", (e) => { scale = Number((e.target as HTMLInputElement).value); render(); });
+      const update = () => {
+        const overlay = root.querySelector<HTMLElement>(".align-overlay")!;
+        const aligned = Math.abs(x-50)+Math.abs(y-50)+Math.abs(scale-100)*.6 < 14;
+        overlay.style.left = x+"%";
+        overlay.style.top = y+"%";
+        overlay.style.transform = "translate(-50%, -50%) scale("+scale/100+")";
+        overlay.style.borderColor = aligned ? "#4ad48f" : "#eab44c";
+        overlay.textContent = aligned ? "ALIGNED ✓" : "OVERLAY";
+        root.querySelector<HTMLButtonElement>("#confirmBtn")!.disabled = !aligned;
+      };
+      for (const id of ["rx","ry","rs"]) {
+        const slider = root.querySelector<HTMLInputElement>("#"+id)!;
+        slider.setAttribute("aria-label",slider.previousElementSibling!.textContent!);
+        slider.oninput = () => {
+          if (id === "rx") x = slider.valueAsNumber;
+          if (id === "ry") y = slider.valueAsNumber;
+          if (id === "rs") scale = slider.valueAsNumber;
+          update();
+        };
+      }
+      update();
       root.querySelector("#guideBtn")?.addEventListener("click", () => { x = 50; y = 50; scale = 100; render(); });
       root.querySelector("#confirmBtn")?.addEventListener("click", () => {
         app.audio.playShutter();
@@ -182,7 +205,7 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
     let snagMarked = false;
     let turnMarked = false;
     const draw = () => {
-      const caption =
+      const caption = (frame:number) =>
         frame < 24
           ? "Establishing shot — empty lane."
           : frame < 44
@@ -196,8 +219,9 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
             <div class="title-kicker">Hand Viewer · B2 Print</div>
             <div style="font-size:1.18rem; font-weight:700">Frame-by-Frame Inspection</div>
             <div class="film-frame-box">
-              <div style="font-family:monospace; color:#eab44c; font-size:0.8rem;">FRAME ${frame} / 80</div>
-              <p style="font-size:0.84rem; margin-top:6px;">${caption}</p>
+              <img src="./bridge.webp" class="evidence-image" alt="The B2 contact print, with Raghu and the cable visible at the right">
+              <div id="counter" style="font-family:monospace; color:#eab44c; font-size:0.8rem;">FRAME ${frame} / 80</div>
+              <p style="font-size:0.84rem; margin-top:6px;" id="caption">${caption(frame)}</p>
             </div>
             <div class="range-row"><span>Crank</span><input id="fRange" type="range" min="0" max="80" value="${frame}"></div>
             <div class="modal-actions">
@@ -208,9 +232,21 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
           </div>
         </div>
       `;
-      root.querySelector("#fRange")?.addEventListener("input", (e) => { frame = Number((e.target as HTMLInputElement).value); draw(); });
-      root.querySelector("#markSnag")?.addEventListener("click", () => { frame = 30; snagMarked = true; draw(); });
-      root.querySelector("#markTurn")?.addEventListener("click", () => { frame = 52; turnMarked = true; draw(); });
+      const slider = root.querySelector<HTMLInputElement>("#fRange")!;
+      slider.setAttribute("aria-label","Frame number");
+      const snag = root.querySelector<HTMLButtonElement>("#markSnag")!;
+      const turn = root.querySelector<HTMLButtonElement>("#markTurn")!;
+      const update = () => {
+        frame = slider.valueAsNumber;
+        root.querySelector("#counter")!.textContent = "FRAME " + frame + " / 80";
+        root.querySelector("#caption")!.textContent = caption(frame);
+        snag.disabled = snagMarked || frame < 24 || frame >= 44;
+        turn.disabled = !snagMarked || turnMarked || frame < 44 || frame >= 68;
+      };
+      slider.oninput = update;
+      snag.onclick = () => { snagMarked = true; draw(); };
+      turn.onclick = () => { turnMarked = true; draw(); };
+      update();
       root.querySelector("#viewerDone")?.addEventListener("click", finish);
     };
     draw();
@@ -229,7 +265,7 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
             <p style="font-size:0.82rem; color:#c8d3da">Inspect the belt and tighten the loose braided earth strap using the ring spanner.</p>
             <div class="modal-actions">
               <button id="chkBelt" class="btn" ${beltChecked ? "disabled" : ""}>${beltChecked ? "Belt Intact ✓" : "Inspect Belt"}</button>
-              <button id="fixStrap" class="btn btn-gold" ${strapFixed ? "disabled" : ""}>${strapFixed ? "Earth Strap Tight ✓" : "Ring Spanner: Tighten Strap"}</button>
+              <button id="fixStrap" class="btn btn-gold" ${!beltChecked || strapFixed ? "disabled" : ""}>${strapFixed ? "Earth Strap Tight ✓" : "Ring Spanner: Tighten Strap"}</button>
               <button id="startKey" class="btn btn-primary" ${strapFixed ? "" : "disabled"}>Close Bonnet &amp; Turn Key</button>
             </div>
           </div>
@@ -253,13 +289,8 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
             <div class="title-kicker">Naaz Booth · Spare Projector</div>
             <div style="font-size:1.18rem; font-weight:700">Leave the Edges In</div>
             <p style="font-size:0.82rem; color:#c8d3da">Widen the aperture mask until both corner marks (and the white sleeve!) show.</p>
-            <div class="film-frame-box" style="display:flex; justify-content:center;">
-              <div style="width:${widthPct}%; height:84px; border:2px solid ${fullWidth ? "#4ad48f" : "#eab44c"}; display:flex; justify-content:space-between; align-items:center; padding:0 8px; transition:width 0.1s;">
-                <span style="font-size:0.7rem">⌜</span>
-                <span style="font-size:0.74rem">${fullWidth ? "BOTH CORNERS CLEAR · B2 FULL WIDTH" : "RIGHT EDGE CROPPED"}</span>
-                <span style="font-size:0.7rem">⌝</span>
-              </div>
-            </div>
+            <div class="mask-stage"><img class="evidence-image" src="./bridge.webp" alt="Full bridge frame including the crew member at the right"></div>
+            <div id="maskState" aria-live="polite"></div>
             <div class="range-row"><span>Mask Width</span><input id="maskW" type="range" min="55" max="100" value="${widthPct}"></div>
             <div class="modal-actions">
               <button id="lockMask" class="btn btn-primary" ${fullWidth ? "" : "disabled"}>Lock Full-Width Mask</button>
@@ -267,11 +298,17 @@ export function renderMinigameOverlay(app: GameApp, minigameId: string, root: HT
           </div>
         </div>
       `;
-      root.querySelector("#maskW")?.addEventListener("input", (e) => {
-        widthPct = Number((e.target as HTMLInputElement).value);
-        app.state.projectorMaskWidth = widthPct / 100;
-        draw();
-      });
+      const mask = root.querySelector<HTMLInputElement>("#maskW")!;
+      mask.setAttribute("aria-label","Mask width");
+      const updateMask = () => {
+        widthPct = mask.valueAsNumber;
+        const margin = (100-widthPct)/2;
+        root.querySelector<HTMLElement>(".evidence-image")!.style.clipPath = "inset(0 "+margin+"%)";
+        root.querySelector("#maskState")!.textContent = widthPct>=96 ? "Both corners clear" : "Right edge cropped";
+        root.querySelector<HTMLButtonElement>("#lockMask")!.disabled = widthPct < 96;
+      };
+      mask.oninput = updateMask;
+      updateMask();
       root.querySelector("#lockMask")?.addEventListener("click", finish);
     };
     draw();

@@ -39,6 +39,8 @@ export class InputController {
   private boundContext: (e: MouseEvent) => void;
 
   constructor(private target: HTMLElement) {
+    window.addEventListener("blur", this.clearHeld);
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
     this.boundKeyDown = (e) => this.onKeyDown(e);
     this.boundKeyUp = (e) => this.onKeyUp(e);
     this.boundPointerDown = (e) => this.onPointerDown(e);
@@ -58,20 +60,46 @@ export class InputController {
     target.addEventListener("contextmenu", this.boundContext);
   }
 
+  public clearHeld = (): void => {
+    this.keys.clear();
+    this.onPointerUp();
+    this.setTouchControl({ throttle: 0, brake: 0, steer: 0, handbrake: 0, moveForward: 0, moveRight: 0 });
+    this.consume();
+  };
+
+  private isGameplayBlocked(): boolean {
+    return false;
+  }
+
+  takePause(): boolean {
+    const pressed = this.pending.pause;
+    if (pressed) this.clearHeld();
+    return pressed;
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     const code = e.code;
+    const target = e.target as HTMLElement | null;
+    if (target?.matches("input,select,textarea") && code !== "Escape") return;
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+      e.preventDefault();
+    }
+    if ((code === "Enter" || code === "NumpadEnter") && !target?.closest(".modal-card, .title-screen, .scene-controls, button, a, input, select, textarea")) {
       e.preventDefault();
     }
     this.keys.add(code);
     if (e.repeat) return;
     if (code === "KeyE") this.pending.interact = true;
+    if ((code === "Enter" || code === "NumpadEnter") && !this.isGameplayBlocked() && !target?.closest(".modal-card, .title-screen, .scene-controls, button, a, input, select, textarea")) {
+      this.pending.interact = true;
+      this.pending.capture = true;
+    }
     if (code === "KeyC") this.pending.cameraCycle = true;
     if (code === "Escape") this.pending.pause = true;
     if (code === "KeyG") this.pending.gesture = true;
     if (code === "KeyF") this.pending.firearmToggle = true;
     if (code === "KeyH") this.pending.firearmHolster = true;
-    if (code === "KeyX" || code === "Enter") this.pending.capture = true;
+    if (code === "KeyX") this.pending.capture = true;
   }
 
   private onKeyUp(e: KeyboardEvent): void {
@@ -80,6 +108,8 @@ export class InputController {
 
   private onPointerDown(e: PointerEvent): void {
     if ((e.target as HTMLElement)?.closest("button, input, select, .modal-card, .touch-controls")) return;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
     if (e.button === 2) {
       this.framingHeld = true;
       this.firearmAimHeld = true;
@@ -133,8 +163,8 @@ export class InputController {
     const space = this.keys.has("Space");
     const shift = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
 
-    inp.moveForward = Math.max(-1, Math.min(1, (w ? 1 : 0) - (s ? 1 : 0) + this.touch.moveForward));
-    inp.moveRight = Math.max(-1, Math.min(1, (d ? 1 : 0) - (a ? 1 : 0) + this.touch.moveRight));
+    inp.moveForward = Math.max(-1, Math.min(1, (w ? 1 : 0) - (s ? 1 : 0) + this.touch.moveForward + this.touch.throttle - this.touch.brake));
+    inp.moveRight = Math.max(-1, Math.min(1, (d ? 1 : 0) - (a ? 1 : 0) + this.touch.moveRight - this.touch.steer));
     inp.throttle = Math.max(w ? 1 : 0, this.touch.throttle);
     inp.brake = Math.max(s ? 1 : 0, this.touch.brake);
     inp.handbrake = Math.max(space ? 1 : 0, this.touch.handbrake);
@@ -170,7 +200,13 @@ export class InputController {
     return inp;
   }
 
+  private onVisibilityChange = (): void => {
+    if (document.visibilityState === "hidden") this.clearHeld();
+  };
+
   dispose(): void {
+    window.removeEventListener("blur", this.clearHeld);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
     window.removeEventListener("keydown", this.boundKeyDown);
     window.removeEventListener("keyup", this.boundKeyUp);
     this.target.removeEventListener("pointerdown", this.boundPointerDown);

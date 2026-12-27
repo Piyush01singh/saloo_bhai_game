@@ -4,39 +4,14 @@ import { GameApp, type AppMeta } from "./gameApp";
 import { renderMinigameOverlay } from "../presentation/minigames";
 import "../presentation/styles.css";
 
-function renderRouteMap(snap: SimulationSnapshot): string {
-  // Compact district SVG showing both Market (Sadar Bazaar) & Forest Bridge branches + connecting lane
-  const mapX = (wx: number) => 12 + ((wx + 12) / 176) * 96;
-  const mapY = (wz: number) => 78 - ((wz + 100) / 140) * 66;
-  const px = mapX(snap.playerOnFoot ? snap.playerTransform.position.x : snap.jeep.position.x);
-  const py = mapY(snap.playerOnFoot ? snap.playerTransform.position.z : snap.jeep.position.z);
-  return `
-    <svg viewBox="0 0 120 90">
-      <rect x="0" y="0" width="120" height="90" rx="6" fill="#0d1720"/>
-      <!-- Naaz -> Pharmacy -> Studio -->
-      <polyline points="${mapX(0)},${mapY(0)} ${mapX(0)},${mapY(26)} ${mapX(150)},${mapY(26)} ${mapX(150)},${mapY(-56)}" fill="none" stroke="#607d8b" stroke-width="2.5"/>
-      <!-- Market Route (Sadar Bazaar) -->
-      <polyline points="${mapX(150)},${mapY(-56)} ${mapX(0)},${mapY(-56)} ${mapX(0)},${mapY(0)}" fill="none" stroke="#eab44c" stroke-width="2" stroke-dasharray="3,2"/>
-      <!-- Forest Bridge Route -->
-      <polyline points="${mapX(150)},${mapY(-56)} ${mapX(150)},${mapY(-86)} ${mapX(0)},${mapY(-86)} ${mapX(0)},${mapY(-56)}" fill="none" stroke="#5cc98f" stroke-width="2"/>
-      <!-- Connecting lane -->
-      <line x1="${mapX(128)}" y1="${mapY(-56)}" x2="${mapX(128)}" y2="${mapY(-86)}" stroke="#9ab0bd" stroke-width="1.5"/>
-      <!-- Depot <-> Garage -->
-      <line x1="${mapX(62)}" y1="${mapY(26)}" x2="${mapX(62)}" y2="${mapY(-56)}" stroke="#607d8b" stroke-width="1.8"/>
-      <!-- Landmarks -->
-      <circle cx="${mapX(0)}" cy="${mapY(0)}" r="3.2" fill="#ff4838"/>
-      <circle cx="${mapX(150)}" cy="${mapY(24)}" r="2.6" fill="#d9c095"/>
-      <circle cx="${mapX(50)}" cy="${mapY(-28)}" r="2.5" fill="#4f8bc9"/>
-      <!-- Player Jeep -->
-      <circle cx="${px}" cy="${py}" r="3.6" fill="#ffffff" stroke="#ff4838" stroke-width="1.5"/>
-    </svg>
-  `;
-}
+import { createRouteMap } from "../presentation/routeMap";
+import { renderTitle } from "../presentation/title";
 
 function bootstrap(): void {
   const root = document.getElementById("app")!;
   root.innerHTML = `
     <div id="viewport"></div>
+    <div id="screening" hidden><img src="./bridge.webp" alt="Uncropped B2 print"></div>
     <div id="hud" class="hud-layer">
       <div class="hud-top">
         <div class="hud-card objective-box" id="objCard">
@@ -53,28 +28,34 @@ function bootstrap(): void {
 
       <div class="hud-bottom">
         <div id="subtitleBox" class="subtitle-bar" style="display:none"></div>
+        <div id="controlsHint" class="controls-hint"></div>
         <div class="hud-bottom-row">
           <div class="hud-card speed-gauge">
             <span id="speedNum" class="speed-num">0</span>
             <span id="speedMeta" class="speed-unit">km/h · NB 04 2711</span>
           </div>
           <button id="actionBtn" class="prompt-pill interactive" style="display:none">
-            <span class="key-cap">E</span><span id="actionLabel">Interact</span>
+            <span class="key-cap" id="actionKey">Enter / E</span><span id="actionLabel">Interact</span>
           </button>
           <div style="display:flex; gap:6px">
             <button id="camBtn" class="btn">Cam</button>
             <button id="hornBtn" class="btn">Horn</button>
           </div>
         </div>
+        <div id="onFootTools" hidden>
+          <button class="btn" id="equip">Equip</button>
+          <button class="btn" id="fire" hidden>Fire</button>
+        </div>
         <div class="touch-controls">
           <div class="touch-group">
-            <button class="touch-btn" id="tLeft">◀</button>
-            <button class="touch-btn" id="tRight">▶</button>
+            <button class="touch-btn" id="tLeft" aria-label="Steer left">◀</button>
+            <button class="touch-btn" id="tRight" aria-label="Steer right">▶</button>
           </div>
           <div class="touch-group">
-            <button class="touch-btn" id="tAction">E</button>
-            <button class="touch-btn" id="tBrake">BRK</button>
-            <button class="touch-btn" id="tGas">GAS</button>
+            <button class="touch-btn touch-action" id="tAction" aria-label="Board or interact">USE</button>
+            <button class="touch-btn" id="tStop" aria-label="Handbrake">P</button>
+            <button class="touch-btn" id="tBrake" aria-label="Brake or reverse">BRK</button>
+            <button class="touch-btn" id="tGas" aria-label="Accelerate">GAS</button>
           </div>
         </div>
       </div>
@@ -88,10 +69,21 @@ function bootstrap(): void {
   const objTitle = document.getElementById("objTitle")!;
   const objSub = document.getElementById("objSub")!;
   const miniMap = document.getElementById("miniMap")!;
+  const updateMap = createRouteMap(miniMap);
+  const hud = document.getElementById("hud")!;
+  const screening = document.getElementById("screening")!;
+  const footTools = document.getElementById("onFootTools")!;
+  const equip = document.getElementById("equip") as HTMLButtonElement;
+  const fire = document.getElementById("fire") as HTMLButtonElement;
+  const gas = document.getElementById("tGas")!;
+  const brake = document.getElementById("tBrake")!;
+  const tAction = document.getElementById("tAction")!;
+  const controlsHint = document.getElementById("controlsHint")!;
   const pursuitCard = document.getElementById("pursuitCard")!;
   const subtitleBox = document.getElementById("subtitleBox")!;
   const speedNum = document.getElementById("speedNum")!;
   const actionBtn = document.getElementById("actionBtn")!;
+  const actionKey = document.getElementById("actionKey")!;
   const actionLabel = document.getElementById("actionLabel")!;
   const toastEl = document.getElementById("toast")!;
   const modalRoot = document.getElementById("modalRoot")!;
@@ -102,13 +94,43 @@ function bootstrap(): void {
   let currentSceneElapsed = 0;
   let lastModalSignature = "";
 
+  // Dirty-checked cache to eliminate per-frame DOM churn (Phase B)
+  const cache = {
+    hudDisplay: "",
+    screeningHidden: true,
+    footHidden: true,
+    equipDisabled: false,
+    equipText: "",
+    fireHidden: true,
+    fireDisabled: false,
+    aiming: false,
+    watching: false,
+    gasText: "",
+    brakeText: "",
+    tActionText: "",
+    objChapter: "",
+    objTitle: "",
+    objSub: "",
+    pursuitVisible: false,
+    pursuitHtml: "",
+    speedText: "",
+    camText: "",
+    actionDisplay: "",
+    actionKey: "",
+    actionText: "",
+    hintText: "",
+    subDisplay: "",
+    subClass: "",
+    subHtml: ""
+  };
+
   const showToast = (msg: string) => {
     toastEl.textContent = msg;
     toastEl.style.display = "block";
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
       toastEl.style.display = "none";
-    }, 3200);
+    }, 3400);
   };
 
   const app = new GameApp(viewport, {
@@ -118,18 +140,61 @@ function bootstrap(): void {
     },
     onToast: showToast,
     onSnapshot(snap, meta) {
-      objChapter.textContent = `${meta.chapterTitle} · ${snap.timeLabel}`;
+      const hudDisp = meta.inTitle ? "none" : "flex";
+      if (hudDisp !== cache.hudDisplay) { cache.hudDisplay = hudDisp; hud.style.display = hudDisp; }
+
+      const scrHidden = currentScene?.cameraPreset !== "b2_screening_full" ||
+        currentSceneElapsed < 4 || currentSceneElapsed >= 14 || meta.inTitle;
+      if (scrHidden !== cache.screeningHidden) { cache.screeningHidden = scrHidden; screening.hidden = scrHidden; }
+
+      const fHidden = !snap.playerOnFoot || Boolean(currentScene) || meta.inTitle;
+      if (fHidden !== cache.footHidden) { cache.footHidden = fHidden; footTools.hidden = fHidden; }
+
+      const eqDis = !snap.firearmAllowed;
+      if (eqDis !== cache.equipDisabled) { cache.equipDisabled = eqDis; equip.disabled = eqDis; }
+      const eqTxt = snap.firearmEquipped ? "Stow" : snap.firearmAllowed ? "Equip" : "Protected";
+      if (eqTxt !== cache.equipText) { cache.equipText = eqTxt; equip.textContent = eqTxt; }
+
+      const fiHid = !snap.firearmEquipped;
+      if (fiHid !== cache.fireHidden) { cache.fireHidden = fiHid; fire.hidden = fiHid; }
+      const fiDis = snap.aimingAtProtected || !snap.aimHitTarget;
+      if (fiDis !== cache.fireDisabled) { cache.fireDisabled = fiDis; fire.disabled = fiDis; }
+
+      const isAiming = snap.firearmEquipped && !fHidden;
+      if (isAiming !== cache.aiming) { cache.aiming = isAiming; root.classList.toggle("aiming", isAiming); }
+      const isWatching = Boolean(currentScene);
+      if (isWatching !== cache.watching) { cache.watching = isWatching; hud.classList.toggle("watching", isWatching); }
+
+      const gTxt = snap.playerOnFoot ? "▲" : "GAS";
+      if (gTxt !== cache.gasText) { cache.gasText = gTxt; gas.textContent = gTxt; }
+      const bTxt = snap.playerOnFoot ? "▼" : "BRK";
+      if (bTxt !== cache.brakeText) { cache.brakeText = bTxt; brake.textContent = bTxt; }
+
+      const chapTxt = `${meta.chapterTitle} · ${snap.timeLabel}`;
+      if (chapTxt !== cache.objChapter) { cache.objChapter = chapTxt; objChapter.textContent = chapTxt; }
+
+      let titleTxt = meta.freeDrive ? "Explore Noorabad" : "Naaz Cinema";
+      let subTxt = "Keep left · Pharmacy Bend · Sadar Bazaar · River Bridge";
       if (meta.preset && !meta.freeDrive) {
-        objTitle.textContent = meta.preset.label;
-        const distTxt = meta.evaluation.distance > 2 ? ` · ${Math.round(meta.evaluation.distance)} m` : "";
-        objSub.textContent = `${meta.evaluation.missingReason ?? meta.preset.prompt}${distTxt}`;
-      } else {
-        objTitle.textContent = meta.freeDrive ? "Explore Noorabad" : "Naaz Cinema";
-        objSub.textContent = "Left-hand traffic · Pharmacy Bend · Sadar Bazaar · River Bridge";
+        titleTxt = meta.preset.id === "jeep.comparePlate"
+          ? "Check Plate & Board Jeep"
+          : meta.preset.label;
+        const distTxt = !meta.evaluation.missingReason && meta.evaluation.distance > 2
+          ? ` · ${Math.round(meta.evaluation.distance)} m`
+          : "";
+        subTxt = meta.preset.id === "jeep.comparePlate"
+          ? `Press Enter / E near NB 04 2711 to confirm & board${distTxt}`
+          : `${meta.evaluation.missingReason ?? meta.preset.prompt}${distTxt}`;
+      }
+      if (titleTxt !== cache.objTitle) { cache.objTitle = titleTxt; objTitle.textContent = titleTxt; }
+      if (subTxt !== cache.objSub) { cache.objSub = subTxt; objSub.textContent = subTxt; }
+
+      if (!meta.inTitle && !currentScene) {
+        updateMap(snap, meta.freeDrive ? null : meta.preset);
       }
 
-      miniMap.innerHTML = renderRouteMap(snap);
       if (snap.pursuit.active) {
+        if (!cache.pursuitVisible) { cache.pursuitVisible = true; pursuitCard.style.display = "flex"; }
         const rem = Math.max(0, Math.ceil(snap.pursuit.deadlineSec - snap.pursuit.elapsedSec));
         const stars = "★".repeat(snap.pursuit.stars) + "☆".repeat(Math.max(0, 5 - snap.pursuit.stars));
         const badges = snap.pursuit.activeServices
@@ -138,55 +203,80 @@ function bootstrap(): void {
         const unseenTxt = snap.pursuit.anyObserverSeesPlayer
           ? "SPOTTED"
           : `UNSEEN ${snap.pursuit.unseenSec.toFixed(1)}s / 15s`;
-        pursuitCard.style.display = "flex";
-        pursuitCard.innerHTML = `
-          <div>
-            <div class="pursuit-stars">${stars}</div>
-            <div style="font-size:0.72rem; margin-top:2px;">${badges} <span>${rem}s</span> · <span>${unseenTxt}</span></div>
-          </div>
-        `;
-      } else {
+        const hold = Math.max(0, ...snap.pursuit.units.map((u) => u.arrestProgress));
+        const html = `<div>${hold > 0 ? `<div>Move away · Detention ${Math.floor(hold * 100)}%</div>` : ""}<div class="pursuit-stars">${stars}</div><div style="font-size:0.72rem; margin-top:2px;">${badges} <span>${rem}s</span> · <span>${unseenTxt}</span></div></div>`;
+        if (html !== cache.pursuitHtml) { cache.pursuitHtml = html; pursuitCard.innerHTML = html; }
+      } else if (cache.pursuitVisible) {
+        cache.pursuitVisible = false;
+        cache.pursuitHtml = "";
         pursuitCard.style.display = "none";
       }
-      speedNum.textContent = `${Math.round(Math.abs(snap.jeep.speed) * 3.6)}`;
-      camBtn.textContent = `Cam: ${snap.cameraMode}`;
 
-      if (!meta.inTitle && meta.preset && meta.preset.action !== "drive" && meta.preset.action !== "scene" && meta.evaluation.ready) {
-        actionBtn.style.display = "flex";
-        actionLabel.textContent = meta.preset.label;
-      } else if (!meta.inTitle && snap.playerOnFoot) {
-        actionBtn.style.display = "flex";
-        actionLabel.textContent = "Board Jeep";
-      } else if (!meta.inTitle && Math.abs(snap.jeep.speed) < 0.8) {
-        actionBtn.style.display = "flex";
-        actionLabel.textContent = "Exit Jeep";
-      } else {
-        actionBtn.style.display = "none";
+      const spdTxt = `${Math.round(Math.abs(snap.jeep.speed) * 3.6)}`;
+      if (spdTxt !== cache.speedText) { cache.speedText = spdTxt; speedNum.textContent = spdTxt; }
+      const cTxt = `Cam: ${snap.cameraMode}`;
+      if (cTxt !== cache.camText) { cache.camText = cTxt; camBtn.textContent = cTxt; }
+
+      let actDisp = "none";
+      let actKey = "Enter / E";
+      let actLbl = "";
+      let tActTxt = "USE";
+      if (!meta.inTitle && !currentScene) {
+        if (!meta.freeDrive && meta.preset && meta.preset.id === "jeep.comparePlate" && (meta.evaluation.ready || meta.canBoard)) {
+          actDisp = "flex";
+          actLbl = "Check Plate & Board Jeep";
+          tActTxt = "BOARD";
+        } else if (!meta.freeDrive && meta.preset && meta.preset.action !== "drive" && meta.preset.action !== "scene" && meta.evaluation.ready) {
+          actDisp = "flex";
+          actLbl = meta.preset.label;
+          tActTxt = "DO";
+        } else if (meta.canBoard) {
+          actDisp = "flex";
+          actLbl = "Board Jeep";
+          tActTxt = "BOARD";
+        } else if (!snap.playerOnFoot && Math.abs(snap.jeep.speed) <= 1.2) {
+          actDisp = "flex";
+          actLbl = "Exit Jeep";
+          tActTxt = "EXIT";
+        }
       }
+      if (actDisp !== cache.actionDisplay) { cache.actionDisplay = actDisp; actionBtn.style.display = actDisp; }
+      if (actKey !== cache.actionKey) { cache.actionKey = actKey; actionKey.textContent = actKey; }
+      if (actLbl !== cache.actionText) { cache.actionText = actLbl; actionLabel.textContent = actLbl; }
+      if (tActTxt !== cache.tActionText) { cache.tActionText = tActTxt; tAction.textContent = tActTxt; }
 
-      // Subtitle rendering
+      const hTxt = meta.inTitle || currentScene
+        ? ""
+        : snap.playerOnFoot
+        ? "Arrows / WASD walk · Shift jog · Enter / E near jeep to board"
+        : "↑↓ / WS drive & reverse · ←→ / AD steer · Space handbrake · Enter / E exit";
+      if (hTxt !== cache.hintText) { cache.hintText = hTxt; controlsHint.textContent = hTxt; }
+
+      // Subtitle rendering (dirty-checked!)
       if (currentScene) {
         const line = currentScene.lines.find(
           (l) => currentSceneElapsed >= l.startSec && currentSceneElapsed <= l.startSec + l.durationSec + 0.5
         );
-        if (line) {
-          subtitleBox.style.display = "block";
-          subtitleBox.className = `subtitle-bar subtitle-size-${meta.settings.subtitleSize}`;
+        if (!line) {
+          if (cache.subDisplay !== "none") { cache.subDisplay = "none"; subtitleBox.style.display = "none"; }
+        } else {
+          if (cache.subDisplay !== "block") { cache.subDisplay = "block"; subtitleBox.style.display = "block"; }
+          const cls = `subtitle-bar subtitle-size-${meta.settings.subtitleSize}`;
+          if (cls !== cache.subClass) { cache.subClass = cls; subtitleBox.className = cls; }
           const showHi = meta.settings.subtitleLanguage === "hi" || meta.settings.subtitleLanguage === "both";
           const showEn = meta.settings.subtitleLanguage === "en" || meta.settings.subtitleLanguage === "both";
-          subtitleBox.innerHTML = `
-            <div class="subtitle-speaker">${line.speakerHi} · ${line.speaker}${line.privateAudio ? " (Private Audio)" : ""}</div>
-            ${showHi ? `<div class="subtitle-hi">${line.hi}</div>` : ""}
-            ${showEn ? `<div class="subtitle-en">${line.en}</div>` : ""}
-          `;
+          const sHtml = `<div class="subtitle-speaker">${line.speakerHi} · ${line.speaker}${line.privateAudio ? " (Private Audio)" : ""}</div>${showHi ? `<div class="subtitle-hi">${line.hi}</div>` : ""}${showEn ? `<div class="subtitle-en">${line.en}</div>` : ""}`;
+          if (sHtml !== cache.subHtml) { cache.subHtml = sHtml; subtitleBox.innerHTML = sHtml; }
         }
-      } else {
+      } else if (cache.subDisplay !== "none") {
+        cache.subDisplay = "none";
+        cache.subHtml = "";
         subtitleBox.style.display = "none";
       }
 
-      // Modals (title / pause / scene skip / Phase 2 minigames)
+      // Modals (title / pause / scene skip / minigames)
       const activeMg = app.getActiveMinigame();
-      const sig = `${meta.inTitle}|${snap.paused}|${currentScene?.id ?? ""}|${activeMg ?? ""}|${meta.unlockedChapters.join(",")}`;
+      const sig = `${meta.loading}|${meta.resumeChapter}|${meta.completedChapters.join(",")}|${meta.inTitle}|${snap.paused}|${currentScene?.id ?? ""}|${activeMg ?? ""}|${meta.unlockedChapters.join(",")}`;
       if (sig !== lastModalSignature) {
         lastModalSignature = sig;
         renderOverlay(app, meta, snap, currentScene, activeMg, modalRoot);
@@ -194,31 +284,46 @@ function bootstrap(): void {
     }
   });
 
-  actionBtn.addEventListener("click", () => app.handleInteractAction());
-  camBtn.addEventListener("click", () => app.cycleCamera());
-  document.getElementById("pauseBtn")!.addEventListener("click", () => app.togglePause());
-  document.getElementById("hornBtn")!.addEventListener("click", () => {
+  // Blur buttons on click so Enter/Space never accidentally re-triggers a HUD button!
+  const clickBlur = (el: HTMLElement, fn: () => void) => {
+    el.addEventListener("click", () => {
+      el.blur();
+      fn();
+    });
+  };
+  clickBlur(equip, () => app.input?.triggerAction("firearmToggle"));
+  clickBlur(fire, () => app.input?.triggerAction("firearmFire"));
+  clickBlur(actionBtn, () => app.handleInteractAction());
+  clickBlur(camBtn, () => app.cycleCamera());
+  clickBlur(document.getElementById("pauseBtn")!, () => app.togglePause());
+  clickBlur(document.getElementById("hornBtn")!, () => {
     app.audio.unlock();
     app.audio.playHorn(true);
   });
 
   // Touch controls
-  const bindHold = (id: string, key: "steer" | "throttle" | "brake", val: number) => {
+  const bindHold = (id: string, key: "steer" | "throttle" | "brake" | "handbrake", val: number) => {
     const el = document.getElementById(id)!;
-    el.addEventListener("pointerdown", () => {
+    el.addEventListener("pointerdown", (event) => {
+      el.setPointerCapture(event.pointerId);
       app.audio.unlock();
       app.input?.setTouchControl({ [key]: val });
     });
     const clear = () => app.input?.setTouchControl({ [key]: 0 });
     el.addEventListener("pointerup", clear);
     el.addEventListener("pointercancel", clear);
-    el.addEventListener("pointerleave", clear);
+    el.addEventListener("lostpointercapture", clear);
   };
   bindHold("tLeft", "steer", 1);
   bindHold("tRight", "steer", -1);
   bindHold("tGas", "throttle", 1);
   bindHold("tBrake", "brake", 1);
-  document.getElementById("tAction")!.addEventListener("click", () => app.handleInteractAction());
+  bindHold("tStop", "handbrake", 1);
+  tAction.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    app.audio.unlock();
+    app.handleInteractAction();
+  });
 
   app.startLoop();
 }
@@ -232,45 +337,7 @@ function renderOverlay(
   root: HTMLElement
 ): void {
   if (meta.inTitle) {
-    root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="modal-card">
-          <div class="title-kicker">Noorabad · 11:30 PM · Arc 1</div>
-          <div class="title-hero">Reel Run — Aakhri Show</div>
-          <div class="title-hindi">रील रन — आख़िरी शो</div>
-          <p style="font-size:0.86rem; color:#c8d3da; line-height:1.45">
-            The last screening at Naaz Cinema goes blank on a shot of a forest bridge.
-            The red open-top jeep in the picture has Kabir's number plate: <strong>NB 04 2711</strong>.
-          </p>
-          <div class="chapter-list">
-            ${ALL_CHAPTERS.map((ch) => {
-              const unlocked = meta.unlockedChapters.includes(ch.id);
-              const done = meta.completedChapters.includes(ch.id);
-              return `
-                <button class="chapter-chip ${unlocked ? "" : "locked"}" data-ch="${ch.id}" ${unlocked ? "" : "disabled"}>
-                  <div style="font-size:0.7rem; color:${done ? "#4ad48f" : "#eab44c"}">${done ? "Completed" : unlocked ? "Ready" : "Locked"}</div>
-                  <div style="font-weight:700; font-size:0.86rem">${ch.title}</div>
-                  <div style="font-size:0.75rem; color:#b0bcc4">${ch.titleHi}</div>
-                </button>
-              `;
-            }).join("")}
-          </div>
-          <div class="modal-actions">
-            <button id="playCh1" class="btn btn-primary">Play Chapter 1</button>
-            <button id="freeDriveBtn" class="btn">Free Drive Noorabad</button>
-          </div>
-        </div>
-      </div>
-    `;
-    root.querySelector("#playCh1")?.addEventListener("click", () => app.startChapter("naaz.forest"));
-    root.querySelector("#freeDriveBtn")?.addEventListener("click", () => app.startFreeDrive());
-    root.querySelectorAll("[data-ch]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const id = (btn as HTMLElement).dataset.ch!;
-        const isCompleted = meta.completedChapters.includes(id);
-        app.startChapter(id, { replay: isCompleted });
-      });
-    });
+    renderTitle(root, app, meta, ALL_CHAPTERS);
     return;
   }
 
@@ -324,19 +391,18 @@ function renderOverlay(
     root.querySelector("#setShake")?.addEventListener("change", (e) => app.updateSettings({ reducedShake: (e.target as HTMLInputElement).checked }));
     root.querySelector("#resumeBtn")?.addEventListener("click", () => app.togglePause());
     root.querySelector("#cpBtn")?.addEventListener("click", () => {
-      app.restoreCheckpoint();
       app.togglePause();
+      app.restoreCheckpoint();
     });
     root.querySelector("#titleBtn")?.addEventListener("click", () => {
-      app.inTitle = true;
-      app.togglePause();
+      app.showTitle();
     });
     return;
   }
 
   if (scene) {
     root.innerHTML = `
-      <div style="position:fixed; right:16px; bottom:110px; z-index:20;">
+      <div class="scene-controls">
         <button id="skipSceneBtn" class="btn btn-gold">Skip Scene ▸</button>
       </div>
     `;
