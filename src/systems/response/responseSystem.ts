@@ -19,11 +19,26 @@ import {
   wrapAngle
 } from "../../simulation";
 import { clampAgainstProtectedBays, guardDamageAllowed, isProtectedEntity } from "../actors";
+import { isPhysicsDriven, noteSimTick } from "../vehicles/physicsRegistry";
+import { NOORABAD_BUILDINGS } from "../world/noorabad";
+import {
+  MAX_STARS,
+  canObserverSeePlayer,
+  findPoliceSpawn,
+  getPoliceStatsForStars,
+  planPoliceMove,
+  policeCarsForStars,
+  pursuitMemory,
+  resetPursuitMemory
+} from "./policeDriver";
+
+export { MAX_STARS, canObserverSeePlayer, getPoliceStatsForStars, policeCarsForStars };
 
 export const PURSUIT_DEADLINE_SEC = 180;
 export const PURSUIT_ESCAPE_SEC = 15;
-export const MAX_STARS = 5;
-export const ARREST_RANGE_M = 4.2;
+export const ARREST_RANGE_M = 5.0;
+/** A fresh chase cannot detain anyone for this long. */
+export const CHASE_GRACE_SEC = 6;
 
 export interface FirearmCheckResult {
   allowed: boolean;
@@ -126,49 +141,38 @@ function findAimTarget(
   return { aimingAtProtected: false, protectedBay: null, target: bestTarget };
 }
 
-// Last known player position per pursuit object for smart single-unit search without extra vehicles.
-const lastKnownTargets = new WeakMap<object, Vec3>();
-
-export function getPoliceStatsForStars(stars: number): {
-  maxSpeed: number;
-  accelRate: number;
-  sightRange: number;
-  sightHalfAngleRad: number;
-} {
-  const s = clamp(stars, 1, MAX_STARS);
-  return {
-    maxSpeed: 9.5 + (s - 1) * 1.25,               // 9.5 -> 14.5 m/s
-    accelRate: 2.6 + (s - 1) * 0.55,              // sharper closing speed
-    sightRange: 34 + (s - 1) * 5,                 // 34 -> 54 m
-    sightHalfAngleRad: Math.PI / 3.2 + (s - 1) * 0.11 // wider search cone
-  };
-}
-
-function ensureSinglePoliceUnit(
+/**
+ * Brings the number of working police cars up to what the star level calls for.
+ * Wrecked cars are only replaced when the chase escalates.
+ */
+function dispatchPolice(
   state: SimCoreState,
-  stars: number,
   targetPos: Vec3,
   spawnOverride?: Vec3
-): PursuitUnitState {
-  const stats = getPoliceStatsForStars(stars);
-  // Enforce Phase 16: strictly ONE vehicle unit ("police.jeep_1") across all stars & services.
-  state.pursuit.units = state.pursuit.units.filter(
-    (u) => u.id === "police.jeep_1" || u.kind === "rescue"
-  );
+): PursuitUnitState | undefined {
+  const p = state.pursuit;
+  const memory = pursuitMemory(p);
+  const stats = getPoliceStatsForStars(p.stars);
+  const wanted = policeCarsForStars(p.stars);
+  const cars = () => p.units.filter((u) => u.kind === "jeep");
 
-  let police = state.pursuit.units.find((u) => u.id === "police.jeep_1");
-  if (!police) {
-    const pos = spawnOverride
+  for (let n = 1; cars().filter((u) => !u.wrecked).length < wanted && n <= 9; n++) {
+    const id = `police.jeep_${n}`;
+    if (memory.retired.has(id) || p.units.some((u) => u.id === id)) continue;
+    const pos = spawnOverride && cars().length === 0
       ? { ...spawnOverride }
-      : { x: targetPos.x - 24, y: 0, z: targetPos.z + 2.0 };
-    const dx = targetPos.x - pos.x;
-    const dz = targetPos.z - pos.z;
-    police = {
-      id: "police.jeep_1",
+      : findPoliceSpawn(
+          targetPos,
+          cars().map((u) => u.position),
+          NOORABAD_BUILDINGS,
+          cars().length === 0 ? 22 : 36
+        );
+    p.units.push({
+      id,
       service: "police",
       kind: "jeep",
       position: pos,
-      yaw: Math.atan2(dx, dz),
+      yaw: Math.atan2(targetPos.x - pos.x, targetPos.z - pos.z),
       speed: 0,
       isObserver: true,
       sightRange: stats.sightRange,
@@ -177,22 +181,24 @@ function ensureSinglePoliceUnit(
       arrestProgress: 0,
       cellId: state.activeCellId,
       active: true
-    };
-    state.pursuit.units.push(police);
-  } else {
-    police.sightRange = stats.sightRange;
-    police.sightHalfAngleRad = stats.sightHalfAngleRad;
-    police.active = true;
-    police.isObserver = true;
+    });
   }
+  memory.dispatchedStars = p.stars;
 
-  lastKnownTargets.set(state.pursuit, { ...targetPos });
-  return police;
+  for (const u of cars()) {
+    if (u.wrecked) continue;
+    u.sightRange = stats.sightRange;
+    u.sightHalfAngleRad = stats.sightHalfAngleRad;
+    u.active = true;
+    u.isObserver = true;
+  }
+  memory.lastKnown = { ...targetPos };
+  return cars()[0];
 }
 
 /**
- * Starts an immediate playable single-police-jeep chase (Quick Chase mode)
- * with zero victims, zero injuries, and strictly two vehicles total.
+ * Starts an immediate playable chase (Quick Chase mode) with zero victims,
+ * zero injuries and one police jeep behind the player.
  */
 export function startQuickPursuit(
   state: SimCoreState,
@@ -213,8 +219,12 @@ export function startQuickPursuit(
   p.anyObserverSeesPlayer = true;
   p.units = [];
 
+  const memory = resetPursuitMemory(p);
+  memory.graceSec = CHASE_GRACE_SEC;
+  memory.hadContact = true;
+
   const policePos = spawnPos ?? { x: targetPos.x - 20, y: 0, z: targetPos.z };
-  const police = ensureSinglePoliceUnit(state, 1, targetPos, policePos);
+  const police = dispatchPolice(state, targetPos, policePos)!;
   police.speed = 6.5;
   police.canSeePlayer = true;
 }
@@ -257,6 +267,8 @@ export function registerConfirmedIncident(
   }
 
   if (!p.active) {
+    resetPursuitMemory(p);
+    p.units = p.units.filter((u) => u.kind === "rescue");
     p.active = true;
     p.startTick = tick;
     p.elapsedSec = 0;
@@ -279,31 +291,80 @@ export function registerConfirmedIncident(
   }
 
   const targetPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
-  ensureSinglePoliceUnit(state, p.stars, targetPos);
+  dispatchPolice(state, targetPos);
 
   state.events.push({ type: "Injury", victim: victimId, kind, source, tick });
 }
 
-export function canObserverSeePlayer(
+function moveKinematicPolice(
+  state: SimCoreState,
   unit: PursuitUnitState,
+  dt: number,
   playerPos: Vec3,
-  colliders: readonly BuildingCollider[]
-): boolean {
-  if (!unit.active || !unit.isObserver) return false;
-  const dist = distXZ(unit.position, playerPos);
-  if (dist > unit.sightRange) return false;
+  colliders: readonly BuildingCollider[],
+  bays: readonly ProtectedBay[]
+): void {
+  const p = state.pursuit;
+  unit.rotation = undefined;
+  const plan = planPoliceMove(state, unit, playerPos, colliders, bays);
+  const slow = state.playerOnFoot || Math.abs(state.jeep.speed) < 1.2;
+  const standOff = slow ? ARREST_RANGE_M * 0.85 : 6.2;
+  const sweep = () => Math.sin(p.elapsedSec * (0.9 + p.stars * 0.16)) * 0.45;
+  const approach = (target: number) => {
+    unit.speed += clamp(target - unit.speed, -14 * dt, 8 * dt);
+  };
 
-  const lookYaw = unit.yaw + (unit.sweepAngle ?? 0);
-  const fwd = forwardFromYaw(lookYaw);
-  const dx = playerPos.x - unit.position.x;
-  const dz = playerPos.z - unit.position.z;
-  const len = Math.max(1e-4, Math.hypot(dx, dz));
-  const dot = (dx * fwd.x + dz * fwd.z) / len;
-  if (dot < Math.cos(unit.sightHalfAngleRad)) return false;
+  if (plan.seesPlayer && distXZ(unit.position, playerPos) <= standOff) {
+    approach(slow ? 0 : Math.min(plan.speed, Math.abs(state.jeep.speed)));
+    unit.sweepAngle = 0;
+  } else if (plan.speed < 0.1) {
+    approach(0);
+    unit.sweepAngle = sweep();
+  } else {
+    const turnStep = wrapAngle(Math.atan2(plan.aim.x - unit.position.x, plan.aim.z - unit.position.z) - unit.yaw);
+    const maxTurnRate = lerp(3.8, 2.6, clamp(unit.speed / 20, 0, 1));
+    unit.yaw = wrapAngle(unit.yaw + clamp(turnStep, -dt * maxTurnRate, dt * maxTurnRate));
+    approach(plan.speed * clamp(1 - Math.abs(turnStep) * 0.5, 0.3, 1));
+    unit.position.x += Math.sin(unit.yaw) * unit.speed * dt;
+    unit.position.z += Math.cos(unit.yaw) * unit.speed * dt;
+    unit.sweepAngle = 0;
+  }
 
-  const eyeFrom = { x: unit.position.x, y: unit.kind === "searchlight" ? 4.0 : 1.55, z: unit.position.z };
-  const eyeTo = { x: playerPos.x, y: 1.25, z: playerPos.z };
-  return hasSolidLineOfSight(eyeFrom, eyeTo, colliders);
+  // Keep clear of the player jeep and of the other police cars.
+  const others: Vec3[] = p.units.filter((u) => u !== unit && u.kind === "jeep").map((u) => u.position);
+  if (!state.playerOnFoot) others.push(state.jeep.position);
+  for (const o of others) {
+    const vx = unit.position.x - o.x;
+    const vz = unit.position.z - o.z;
+    const vd = Math.hypot(vx, vz);
+    const minVehicleSep = 4.1;
+    if (vd < minVehicleSep) {
+      const nx = vd > 1e-4 ? vx / vd : -Math.sin(state.jeep.yaw);
+      const nz = vd > 1e-4 ? vz / vd : -Math.cos(state.jeep.yaw);
+      unit.position.x = o.x + nx * minVehicleSep;
+      unit.position.z = o.z + nz * minVehicleSep;
+      unit.speed *= 0.5;
+      if (o === state.jeep.position && Math.abs(state.jeep.speed) > 1.0) {
+        state.jeep.suspensionVel -= 0.75;
+      }
+    }
+  }
+
+  for (const c of colliders) {
+    const hit = resolveCircleAABBXZ(unit.position, 1.25, c.bounds);
+    if (hit.hit) {
+      unit.position.x = hit.x;
+      unit.position.z = hit.z;
+      if (plan.seesPlayer || pursuitMemory(p).hadContact) {
+        unit.yaw = wrapAngle(unit.yaw + 0.35 * dt * 10);
+      } else {
+        // Do not cheat around solid cover when the player was never seen; hold & sweep the corner
+        unit.speed = 0;
+        unit.sweepAngle = sweep();
+      }
+    }
+  }
+  unit.position = clampAgainstProtectedBays(unit.position, 1.25, bays);
 }
 
 /**
@@ -328,82 +389,24 @@ export function advancePursuitClock(
   const vehicleStoppedOrFoot = state.playerOnFoot || Math.abs(state.jeep.speed) < 1.2;
   let captured = false;
   const stats = getPoliceStatsForStars(p.stars);
+  const memory = pursuitMemory(p);
 
   for (const unit of p.units) {
-    if (!unit.active) continue;
+    if (!unit.active || unit.wrecked) continue;
 
-    // Move the single marked police jeep toward live player (if seen) or last-known position (smart search!)
+    // Cars without a rigid body (fallback / tests) are moved here; the others by the physics world.
     if (unit.kind === "jeep") {
       unit.sightRange = stats.sightRange;
       unit.sightHalfAngleRad = stats.sightHalfAngleRad;
-      const seesLive = canObserverSeePlayer(unit, playerPos, colliders);
-      if (seesLive) {
-        lastKnownTargets.set(p, { ...playerPos });
+      if (!isPhysicsDriven(unit)) {
+        moveKinematicPolice(state, unit, Math.min(dt, 0.1), playerPos, colliders, bays);
       }
-      const target = seesLive ? playerPos : lastKnownTargets.get(p) ?? playerPos;
-      const dx = target.x - unit.position.x;
-      const dz = target.z - unit.position.z;
-      const d = Math.hypot(dx, dz);
-      const searchSpeed = seesLive ? stats.maxSpeed : stats.maxSpeed * 0.78;
-      // Keep cinematic standoff spacing while player is rolling; close in to arrest when slowed/on foot
-      const desiredStandOff = vehicleStoppedOrFoot ? ARREST_RANGE_M * 0.85 : 6.2;
-      if (d > desiredStandOff) {
-        const desiredYaw = Math.atan2(dx, dz);
-        const turnStep = wrapAngle(desiredYaw - unit.yaw);
-        const maxTurnRate = lerp(3.8, 2.2, clamp(unit.speed / 16, 0, 1));
-        unit.yaw = wrapAngle(unit.yaw + clamp(turnStep, -dt * maxTurnRate, dt * maxTurnRate));
-        unit.speed = lerp(unit.speed, searchSpeed, Math.min(1, dt * stats.accelRate));
-        unit.position.x += Math.sin(unit.yaw) * unit.speed * dt;
-        unit.position.z += Math.cos(unit.yaw) * unit.speed * dt;
-      } else {
-        unit.speed = lerp(unit.speed, vehicleStoppedOrFoot ? 0 : Math.min(searchSpeed, Math.abs(state.jeep.speed)), Math.min(1, dt * 5));
-        if (!seesLive) {
-          // Sweep search cone at last-known corner when player hides
-          unit.sweepAngle = Math.sin(p.elapsedSec * (0.9 + p.stars * 0.16)) * 0.45;
-        } else {
-          unit.sweepAngle = 0;
-        }
-      }
-
-      // Physical two-vehicle separation so the police jeep never clips into the player jeep or chase camera
-      if (!state.playerOnFoot) {
-        const vx = unit.position.x - state.jeep.position.x;
-        const vz = unit.position.z - state.jeep.position.z;
-        const vd = Math.hypot(vx, vz);
-        const minVehicleSep = 4.1;
-        if (vd < minVehicleSep) {
-          const nx = vd > 1e-4 ? vx / vd : -Math.sin(state.jeep.yaw);
-          const nz = vd > 1e-4 ? vz / vd : -Math.cos(state.jeep.yaw);
-          unit.position.x = state.jeep.position.x + nx * minVehicleSep;
-          unit.position.z = state.jeep.position.z + nz * minVehicleSep;
-          unit.speed *= 0.5;
-          if (Math.abs(state.jeep.speed) > 1.0) {
-            state.jeep.suspensionVel -= 0.75;
-          }
-        }
-      }
-
-      for (const c of colliders) {
-        const hit = resolveCircleAABBXZ(unit.position, 1.25, c.bounds);
-        if (hit.hit) {
-          unit.position.x = hit.x;
-          unit.position.z = hit.z;
-          if (seesLive) {
-            unit.yaw = wrapAngle(unit.yaw + 0.35 * dt * 10);
-          } else {
-            // Do not cheat around solid cover when LOS is broken; hold & sweep the corner
-            unit.speed = 0;
-            unit.sweepAngle = Math.sin(p.elapsedSec * (0.9 + p.stars * 0.16)) * 0.45;
-          }
-        }
-      }
-      unit.position = clampAgainstProtectedBays(unit.position, 1.25, bays);
     }
 
-    // Arrest progress check (single police jeep only; never through solid walls!)
+    // Arrest progress check (never through solid walls, never in the opening seconds)
     if (unit.isObserver && unit.kind === "jeep") {
       const d = distXZ(unit.position, playerPos);
-      if (d <= ARREST_RANGE_M && vehicleStoppedOrFoot && hasSolidLineOfSight(
+      if (p.elapsedSec >= memory.graceSec && d <= ARREST_RANGE_M && vehicleStoppedOrFoot && hasSolidLineOfSight(
         {...unit.position, y: 1.5}, {...playerPos, y: 1.2}, colliders)) {
         unit.arrestProgress = clamp(unit.arrestProgress + dt / p.arrestHoldSec, 0, 1);
         if (unit.arrestProgress >= 1) {
@@ -445,6 +448,8 @@ export function advancePursuitClock(
 
   p.anyObserverSeesPlayer = anySeen;
   if (anySeen) {
+    memory.lastKnown = { ...playerPos };
+    memory.hadContact = true;
     p.unseenSec = 0;
   } else {
     p.unseenSec += dt;
@@ -462,6 +467,15 @@ export function advancePursuitClock(
   }
 
   return "active";
+}
+
+/** Is a point inside the jeep's footprint (plus the body it would strike)? */
+function jeepStrikes(jeep: SimCoreState["jeep"], target: Vec3, pad: number): boolean {
+  const dx = target.x - jeep.position.x;
+  const dz = target.z - jeep.position.z;
+  const lon = dx * Math.sin(jeep.yaw) + dz * Math.cos(jeep.yaw);
+  const lat = dx * Math.cos(jeep.yaw) - dz * Math.sin(jeep.yaw);
+  return Math.abs(lon) < 1.95 + pad && Math.abs(lat) < 0.9 + pad;
 }
 
 function launchFromJeepImpact(
@@ -572,6 +586,7 @@ export function stepResponseSystem(
   }
 ): FirearmCheckResult {
   const { inScene, inInterior, colliders, bays } = options;
+  noteSimTick(state, tick);
 
   // Firearm toggle/holster (stowed by default)
   const allowCheck = isFirearmAllowed(state, inScene, inInterior, bays);
@@ -621,7 +636,7 @@ export function stepResponseSystem(
   if (!state.playerOnFoot && Math.abs(state.jeep.speed) > 2.2) {
     for (const actor of state.actors) {
       if (actor.inVehicle || actor.role === "lead" || actor.injured) continue;
-      if (distXZ(state.jeep.position, actor.position) < 1.95) {
+      if (jeepStrikes(state.jeep, actor.position, 0.3)) {
         if (guardDamageAllowed(state, actor, "vehicle")) {
           const launch = launchFromJeepImpact(state.jeep, actor.position, false);
           let safeStart = launch.initialPos;
@@ -647,7 +662,7 @@ export function stepResponseSystem(
     // Deer vehicle collision detection: realistic knockback, tumble, rescue & police pursuit!
     for (const w of state.wildlife) {
       if (w.kind !== "deer" || w.injured) continue;
-      if (distXZ(state.jeep.position, w.position) < 2.15) {
+      if (jeepStrikes(state.jeep, w.position, 0.45)) {
         const launch = launchFromJeepImpact(state.jeep, w.position, true);
         let safeStart = launch.initialPos;
         for (const c of colliders) {
@@ -697,8 +712,13 @@ export function stepResponseSystem(
       startQuickPursuit(state, tick, { x: state.jeep.position.x - 20, y: 0, z: state.jeep.position.z });
     } else {
       state.pursuit.stars = Math.min(MAX_STARS, Math.max(state.pursuit.stars, 2));
-      ensureSinglePoliceUnit(state, state.pursuit.stars, state.jeep.position);
+      dispatchPolice(state, state.jeep.position);
     }
+  }
+
+  // Stars raised from outside (scoring, scripted beats) bring more cars too.
+  if (state.pursuit.active && state.pursuit.stars > pursuitMemory(state.pursuit).dispatchedStars) {
+    dispatchPolice(state, state.playerOnFoot ? state.playerTransform.position : state.jeep.position);
   }
 
   const playerPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;

@@ -9,6 +9,7 @@ import type {
   WorldCellDef
 } from "../../contracts";
 import { createInitialJeepState } from "../../simulation";
+import { buildLoopPath, sampleLane } from "./lanes";
 
 export const NOORABAD_CELLS: readonly WorldCellDef[] = [
   {
@@ -190,22 +191,6 @@ export interface TrafficLane {
  * When travelling -Z, left is -X. When travelling -X, left is +Z.
  */
 export const NOORABAD_TRAFFIC_LANES: readonly TrafficLane[] = [
-  // Eastbound loop (left lane offset toward -Z when heading +X)
-  {
-    id: "lane.outbound_east",
-    loop: true,
-    points: [
-      { x: 2.3, y: 0, z: 11.7 },
-      { x: 2.3, y: 0, z: 23.7 },
-      { x: 147, y: 0, z: 23.7 },
-      { x: 147, y: 0, z: -53.7 },
-      { x: 2.3, y: 0, z: -53.7 },
-      { x: 2.3, y: 0, z: -23.7 },
-      { x: -19.7, y: 0, z: -23.7 },
-      { x: -19.7, y: 0, z: 11.7 },
-      { x: 2.3, y: 0, z: 11.7 }
-    ]
-  },
   {
     id: "lane.oncoming_west",
     loop: true,
@@ -221,22 +206,28 @@ export const NOORABAD_TRAFFIC_LANES: readonly TrafficLane[] = [
       { x: -2.3, y: 0, z: 16.3 }
     ]
   },
-  // Auto stand shuttle
+  // Studio road <-> Bazaar <-> Raghu Motors lane, keeps clear of the Naaz forecourt
   {
-    id: "lane.auto_shuttle",
+    id: "lane.outbound_east",
     loop: true,
     points: [
-      { x: 8, y: 0, z: 16 },
-      { x: 2, y: 0, z: 23.5 },
-      { x: 40, y: 0, z: 23.5 },
-      { x: 58, y: 0, z: 23.5 },
-      { x: 58, y: 0, z: -53.5 },
-      { x: 2.5, y: 0, z: -53.5 },
-      { x: 2.5, y: 0, z: -23.5 },
-      { x: -19.5, y: 0, z: -23.5 },
-      { x: -19.5, y: 0, z: 11.5 },
-      { x: 2.5, y: 0, z: 11.5 },
-      { x: 8, y: 0, z: 16 }
+      { x: 64.3, y: 0, z: 23.7 },
+      { x: 147, y: 0, z: 23.7 },
+      { x: 147, y: 0, z: -53.7 },
+      { x: 64.3, y: 0, z: -53.7 },
+      { x: 64.3, y: 0, z: 23.7 }
+    ]
+  },
+  // Forest and iron bridge loop
+  {
+    id: "lane.forest_loop",
+    loop: true,
+    points: [
+      { x: 1.9, y: 0, z: -58 },
+      { x: 148.3, y: 0, z: -58 },
+      { x: 148.3, y: 0, z: -84.4 },
+      { x: 1.9, y: 0, z: -84.4 },
+      { x: 1.9, y: 0, z: -58 }
     ]
   }
 ];
@@ -533,7 +524,7 @@ export function createInitialActors(): ActorState[] {
       name: "Handcart Porter",
       nameHi: "ठेले वाला",
       protected: false,
-      position: { x: -4.2, y: 0, z: 18 },
+      position: { x: -5.2, y: 0, z: 21.5 },
       yaw: Math.PI / 2,
       velocity: { x: 0, y: 0, z: 0 },
       pose: "walk",
@@ -676,10 +667,61 @@ function createAmbientWalkers(): ActorState[] {
   });
 }
 
+type TrafficKind = TrafficVehicleState["kind"];
+
+const TRAFFIC_KINDS: Record<string, { length: number; width: number; height: number; maxSpeed: number; color: string; accentColor: string }> = {
+  rickshaw: { length: 2.6, width: 1.4, height: 1.75, maxSpeed: 6.5, color: "#1f6b45", accentColor: "#f2c12e" },
+  taxi: { length: 3.9, width: 1.65, height: 1.55, maxSpeed: 9.5, color: "#1c1c1e", accentColor: "#f2c12e" },
+  sedan: { length: 4.2, width: 1.7, height: 1.45, maxSpeed: 10, color: "#8d99a6", accentColor: "#2b2f36" },
+  scooter: { length: 1.8, width: 0.7, height: 1.55, maxSpeed: 8.5, color: "#b23a3a", accentColor: "#d9d4c7" },
+  bus: { length: 8.6, width: 2.4, height: 2.9, maxSpeed: 7, color: "#a63d2f", accentColor: "#e8d9b0" },
+  milk_van: { length: 4.6, width: 1.9, height: 2.1, maxSpeed: 7.5, color: "#e8ecef", accentColor: "#2f6fb0" },
+  truck: { length: 6.4, width: 2.3, height: 2.8, maxSpeed: 6.5, color: "#c4762b", accentColor: "#2d6a62" }
+};
+
+/** [lane, kinds, fraction of the lap where the first vehicle starts] */
+const TRAFFIC_PLAN: readonly (readonly [string, readonly TrafficKind[], number])[] = [
+  ["lane.oncoming_west", ["rickshaw", "taxi", "scooter", "milk_van"], 0.18],
+  ["lane.outbound_east", ["bus", "taxi", "rickshaw", "sedan"], 0.05],
+  ["lane.forest_loop", ["truck", "scooter", "sedan", "rickshaw", "taxi"], 0.11]
+];
+
+/** Start points used by chapters, free drive and quick chase: nothing spawns on top of them. */
+const SPAWN_KEEP_CLEAR: readonly (readonly [number, number])[] = [
+  [0, 12], [0, 6], [34, 26], [16, 25], [150, 22], [50, -20], [52, -20], [48.5, -26], [135, -84], [92, -56]
+];
+
 export function createInitialTraffic(): TrafficVehicleState[] {
-  // Phase 16: Two vehicles only in all modes (player red jeep + at most 1 marked police jeep during pursuit).
-  // All civilian, parked, and decorative vehicles are removed.
-  return [];
+  const out: TrafficVehicleState[] = [];
+  for (const [laneId, kinds, start] of TRAFFIC_PLAN) {
+    const path = buildLoopPath(NOORABAD_TRAFFIC_LANES.find((l) => l.id === laneId)!.points);
+    kinds.forEach((kind, i) => {
+      const spec = TRAFFIC_KINDS[kind];
+      let d = path.length * ((start + i / kinds.length) % 1);
+      for (let tries = 0; tries < 200; tries++, d += 3) {
+        const p = sampleLane(path, d);
+        const blocked =
+          SPAWN_KEEP_CLEAR.some(([x, z]) => Math.hypot(p.x - x, p.z - z) < 14) ||
+          out.some((o) => Math.hypot(p.x - o.position.x, p.z - o.position.z) < (spec.length + o.length) / 2 + 4);
+        if (!blocked) break;
+      }
+      const p = sampleLane(path, d);
+      out.push({
+        id: `traffic.${kind}_${out.length + 1}`,
+        kind,
+        laneId,
+        progress: (((d / path.length) % 1) + 1) % 1,
+        speed: 0,
+        position: { x: p.x, y: 0, z: p.z },
+        yaw: p.yaw,
+        indicator: "none",
+        waiting: false,
+        stopTimer: 0,
+        ...spec
+      });
+    });
+  }
+  return out;
 }
 
 export function createInitialWildlife(): WildlifeState[] {

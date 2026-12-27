@@ -19,11 +19,12 @@ it("reuses the audio graph on interruption and applies mute across pause and res
   vi.stubGlobal("window", { AudioContext: function () { return ctx; } });
   const audio = new ProceduralAudio();
   audio.unlock();
+  const oscillators = ctx.createOscillator.mock.calls.length;
   expect(audio.running).toBe(true);
   ctx.state = "interrupted";
   audio.unlock();
   expect(ctx.resume).toHaveBeenCalledTimes(2);
-  expect(ctx.createOscillator).toHaveBeenCalledTimes(2);
+  expect(ctx.createOscillator).toHaveBeenCalledTimes(oscillators);
   audio.setPaused(true);
   audio.unlock();
   expect(audio.running).toBe(false);

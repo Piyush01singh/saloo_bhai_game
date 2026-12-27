@@ -3,6 +3,7 @@ dist/
 coverage/
 *.local
 playtest-out/
+.claude/worktrees/
 .DS_Store
 Thumbs.db
 .superpowers/

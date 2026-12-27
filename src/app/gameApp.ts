@@ -1,5 +1,6 @@
 import type {
   ActionPreset,
+  ArcadeRunState,
   CameraMode,
   Lead,
   SaveDTO,
@@ -11,7 +12,13 @@ import type {
 import { ACTION_PRESETS, ALL_CHAPTERS, ASSET_MANIFEST, SCENES, START_PRESETS, assertValidContent } from "../../content";
 import { MissionRunner } from "../missions";
 import { AdaptiveQualityManager, IndexedDbStorage, LeaseAssetCache } from "../platform";
+import { ArcadeSession, type RunResult } from "../arcade/session";
+import { browserStore, loadPrefs, savePrefs, FREE_PAINT, type UiPrefs } from "../arcade/profile";
+import { PAINTS } from "../arcade/missions";
+import { pickSpawnPoint } from "../arcade/spawn";
+import { applyJeepPaint } from "./paint";
 import {
+  FIXED_DT,
   FixedClock,
   createDefaultItemOwners,
   createInitialPursuitState,
@@ -25,6 +32,7 @@ import { RapierJeepAdapter, stepTrafficSystem } from "../systems/vehicles";
 import {
   NOORABAD_BUILDINGS,
   NOORABAD_PROTECTED_BAYS,
+  NOORABAD_ROADS,
   NOORABAD_SPEED_HUMPS,
   createDefaultJeep,
   createInitialActors,
@@ -34,7 +42,7 @@ import {
 } from "../systems/world";
 import { StoryVoice } from "../presentation/storyVoice";
 import { ProceduralAudio } from "../presentation/audio";
-import { InputController } from "../presentation/input";
+import { InputController, type MenuPress } from "../presentation/input";
 import { NoorabadRenderer } from "../presentation/renderer";
 
 export const CAMERA_MODES: CameraMode[] = ["chase", "orbit", "occupants", "foot", "viewfinder"];
@@ -43,6 +51,9 @@ export interface GameAppCallbacks {
   onSnapshot: (snap: SimulationSnapshot, meta: AppMeta) => void;
   onSceneChange: (scene: SceneDef | null, elapsedSec: number) => void;
   onToast: (message: string) => void;
+  /** A moment the voice cast should speak to: "run_start", "wave_up", "busted", "new_record". */
+  onCue?: (cue: string) => void;
+  onMenuPad?: (press: MenuPress) => void;
 }
 
 export interface AppMeta {
@@ -65,7 +76,15 @@ export interface AppMeta {
   inTitle: boolean;
   settings: SettingsDTO;
   renderTier: SettingsDTO["qualityTier"];
+  /** Live Quick Chase run; null outside one. */
+  arcade: ArcadeRunState | null;
+  arcadeResult: RunResult | null;
+  prefs: UiPrefs;
+  warmUp: { done: number; total: number; label: string };
 }
+
+/** Methods the renderer may provide; each is optional so the app runs without them. */
+type ShowroomRenderer = { renderMenu?(timeSec: number, dt: number): void };
 
 export function createDefaultSettings(): SettingsDTO {
   return {
@@ -125,6 +144,16 @@ export class GameApp {
     aimHitTarget: null as { id: string; kind: "adult" | "deer" | "none"; position: { x: number; y: number; z: number } } | null
   };
   private listeners: (() => void)[] = [];
+  readonly arcade = new ArcadeSession();
+  prefs: UiPrefs = loadPrefs(browserStore());
+  arcadeResult: RunResult | null = null;
+  /** True on touch screens; set by the UI layer. */
+  touchMode = false;
+  private runEnd: "caught" | "timeout" | null = null;
+  private recordCue: ReturnType<typeof setTimeout> | undefined;
+  private stages = { save: false, graphics: false, physics: false };
+  /** Resolves once saved progress is loaded. */
+  readonly ready: Promise<void>;
 
   get physicsBackend(): "rapier" | "fallback" {
     return this.jeepPhysics.backend;
@@ -154,10 +183,49 @@ export class GameApp {
     this.state = this.buildSimFromStart(START_PRESETS[0], "kabir", ["meera", "raghu"]);
     this.renderer.mount(viewport);
     this.syncQuality();
-    void this.renderer.prewarm?.();
+    void Promise.resolve(this.renderer.prewarm?.()).finally(() => { this.stages.graphics = true; });
     this.input = new InputController(viewport);
     this.bindWindowEvents();
-    void this.hydrateFromStorage().finally(() => { this.loading = false; });
+    this.applyPaint();
+    this.ready = this.hydrateFromStorage().finally(() => {
+      this.loading = false;
+      this.stages.save = true;
+    });
+  }
+
+  /** Fetches physics and characters behind the menu so the first Play is instant. */
+  warmUp(): void {
+    this.ensureGameplaySystems();
+    void Promise.resolve(this.rapierInitPromise).finally(() => { this.stages.physics = true; });
+  }
+
+  private warmUpState(): AppMeta["warmUp"] {
+    const steps = [
+      [this.stages.save, "Opening your save"],
+      [this.stages.graphics, "Lighting the streets"],
+      [this.stages.physics, "Tuning the engine"]
+    ] as const;
+    return {
+      done: steps.filter(([ok]) => ok).length,
+      total: steps.length,
+      label: steps.find(([ok]) => !ok)?.[1] ?? "Ready"
+    };
+  }
+
+  updatePrefs(partial: Partial<UiPrefs>): void {
+    this.prefs = { ...this.prefs, ...partial };
+    savePrefs(browserStore(), this.prefs);
+  }
+
+  applyPaint(): void {
+    const paint = PAINTS.find((p) => p.id === this.arcade.profile.paint);
+    applyJeepPaint(this.renderer, !paint || paint.id === FREE_PAINT ? null : paint.hex);
+  }
+
+  choosePaint(id: string): boolean {
+    const ok = this.arcade.choosePaint(id);
+    if (ok) this.applyPaint();
+    return ok;
   }
 
   private async hydrateFromStorage(): Promise<void> {
@@ -294,26 +362,80 @@ export class GameApp {
           this.renderer.applyQuality(change.tier, change.renderScale, this.settings.reducedShake);
         }
       }
+      const pad = this.input?.poll();
+      if (pad && (pad.confirm || pad.back)) this.callbacks.onMenuPad?.(pad);
+      if (this.input) {
+        this.input.autoAccelerate = this.quickChase && this.touchMode && this.prefs.autoAccelerate &&
+          !this.state.playerOnFoot;
+      }
       // Escape must also work when the fixed clock produces zero ticks.
       if (this.input?.takePause() && !this.inTitle) this.togglePause();
       if (this.clock.isPaused() || this.activeMinigame || this.inTitle) this.input?.consume();
       const steps = this.activeMinigame || this.inTitle ? 0 : this.clock.advance(dtReal);
 
-      for (let i = 0; i < steps; i++) {
+      for (let i = 0; i < steps && !this.runEnd; i++) {
         this.stepSimulation(1 / 60);
       }
 
       const snap = this.createSnapshot();
+      if (this.inTitle) {
+        (this.renderer as ShowroomRenderer).renderMenu?.(nowMs / 1000, Math.max(0, Math.min(dtReal, 0.1)));
+      } else if (this.quickChase && !this.arcadeResult) {
+        this.stepArcade(snap, steps);
+      }
       const line = renderedStoryLine(this.activeScene, this.sceneElapsedSec);
       this.storyVoice.update(snap.suspended || snap.paused ? undefined : line, this.settings);
       this.renderer.setShot(this.activeScene, this.sceneElapsedSec, line?.speaker);
       renderedLastFrame = !this.inTitle && !snap.paused && !snap.suspended && !this.activeMinigame;
       if (renderedLastFrame) this.renderer.render(snap, this.clock.getAlpha());
       this.audio.update(snap, this.inTitle);
+      if (this.runEnd) this.finishRun();
       this.callbacks.onSnapshot(snap, this.buildMeta());
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
+  }
+
+  private stepArcade(snap: SimulationSnapshot, steps: number): void {
+    const jeep = snap.jeep;
+    const at = snap.playerOnFoot ? snap.playerTransform.position : jeep.position;
+    const command = this.arcade.step({
+      dt: steps * FIXED_DT,
+      speed: jeep.speed,
+      x: at.x,
+      z: at.z,
+      onFoot: snap.playerOnFoot,
+      steerAngle: jeep.steerAngle,
+      handbrake: jeep.handbrake,
+      slip: jeep.slip,
+      drifting: jeep.drifting,
+      events: snap.lastEvents
+    });
+    snap.arcade = this.arcade.state;
+    const pursuit = this.state.pursuit;
+    if (command.spawnWave && !pursuit.active) {
+      startQuickPursuit(this.state, this.clock.getTick(), pickSpawnPoint(NOORABAD_ROADS, at, jeep.yaw));
+      this.state.pursuit.stars = command.spawnWave;
+      this.callbacks.onCue?.("wave_up");
+    } else if (pursuit.active) {
+      pursuit.stars = Math.max(pursuit.stars, command.minStars);
+    }
+  }
+
+  private finishRun(): void {
+    const end = this.runEnd;
+    this.runEnd = null;
+    const result = this.arcade.finish(end === "timeout" ? "survived" : "busted");
+    if (!result) return;
+    this.arcadeResult = result;
+    this.input?.clearHeld();
+    this.clock.setPaused(true);
+    this.audio.setPaused(true, true);
+    if (result.outcome === "busted") this.callbacks.onCue?.("busted");
+    if (result.newRecord) {
+      // Let the arrest line finish before celebrating.
+      this.recordCue = setTimeout(() => this.callbacks.onCue?.("new_record"), result.outcome === "busted" ? 5000 : 600);
+    }
   }
 
   private stepSimulation(dt: number): void {
@@ -375,7 +497,10 @@ export class GameApp {
 
     if (prevPursuitActive && !this.state.pursuit.active) {
       const result = this.state.pursuit.lastResult;
-      if (result === "escaped") {
+      if (this.quickChase) {
+        // Escapes are scored from the event; an arrest or timeout ends the run with a result card.
+        if (result === "caught" || result === "timeout") this.runEnd = result;
+      } else if (result === "escaped") {
         this.callbacks.onToast("Escaped! Pursuit cleared.");
       } else if (result === "caught" || result === "timeout") {
         this.runner.handleEvent(
@@ -506,6 +631,10 @@ export class GameApp {
   }
 
   private leaveRun(): void {
+    clearTimeout(this.recordCue);
+    this.arcade.finish("quit");
+    this.arcadeResult = null;
+    this.runEnd = null;
     if (this.runner.getState().isReplay) this.runner.exitReplay();
     this.runner.unloadChapter();
     this.activeScene = null;
@@ -569,7 +698,10 @@ export class GameApp {
     startQuickPursuit(this.state, this.clock.getTick(), { x: 16, y: 0, z: 25.2 });
     this.cameraMode = "chase";
     this.safeCheckpoint = this.captureSaveSnapshot();
-    this.callbacks.onToast("Quick Chase · 1 Police Jeep pursuing — break sight for 15s!");
+    // The key or button that started the run must not also act inside it.
+    this.input?.clearHeld();
+    this.arcade.startRun();
+    this.callbacks.onCue?.("run_start");
   }
 
   private beginCurrentStepEffects(): void {
@@ -744,6 +876,10 @@ export class GameApp {
   }
 
   restoreCheckpoint(): void {
+    if (this.quickChase) {
+      this.startQuickChase();
+      return;
+    }
     const cp = this.safeCheckpoint;
     if (!cp) return;
     const run = this.runner.getState();
@@ -783,6 +919,7 @@ export class GameApp {
   }
 
   togglePause(): void {
+    if (this.arcadeResult) return;
     const next = !this.clock.isPaused();
     this.input?.clearHeld();
     this.clock.setPaused(next);
@@ -879,7 +1016,11 @@ export class GameApp {
       quickChase: this.quickChase,
       inTitle: this.inTitle,
       settings: this.settings,
-      renderTier: this.qualityManager.currentTier
+      renderTier: this.qualityManager.currentTier,
+      arcade: this.quickChase ? this.arcade.state : null,
+      arcadeResult: this.arcadeResult,
+      prefs: this.prefs,
+      warmUp: this.warmUpState()
     };
   }
 

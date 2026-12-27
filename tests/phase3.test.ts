@@ -73,11 +73,10 @@ describe("Phase 3 · Consequences and pursuit", () => {
     expect(rescueUnits.length).toBeGreaterThan(0);
     expect(rescueUnits.every((u) => !u.isObserver && u.speed === 0)).toBe(true);
 
-    // Phase 16: strictly ONE marked police jeep even at 5-star cap with overlapping police + ranger services
+    // Police cars scale with stars: three at the 5-star cap, even with overlapping police + ranger services
     const vehicleUnits = s.pursuit.units.filter((u) => u.kind === "jeep" || u.kind === "patrol" || u.kind === "checkpoint");
-    expect(vehicleUnits.length).toBe(1);
-    expect(vehicleUnits[0].id).toBe("police.jeep_1");
-    expect(s.traffic.length).toBe(0);
+    expect(vehicleUnits.length).toBe(3);
+    expect(vehicleUnits.map((u) => u.id)).toEqual(["police.jeep_1", "police.jeep_2", "police.jeep_3"]);
 
     // Star escalation increases speed and sight range without spawning extra vehicles
     const star1 = getPoliceStatsForStars(1);
@@ -95,7 +94,6 @@ describe("Phase 3 · Consequences and pursuit", () => {
     expect(s.pursuit.activeServices).toEqual(["police"]);
     expect(s.pursuit.units).toHaveLength(1);
     expect(s.pursuit.units[0].id).toBe("police.jeep_1");
-    expect(s.traffic).toHaveLength(0);
   });
 
   it("checks exact 14.9 s unseen (still active) vs 15.0 s unseen (escaped) and detection reset example", () => {

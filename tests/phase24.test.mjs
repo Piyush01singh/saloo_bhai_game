@@ -54,11 +54,11 @@ describe("Phase 24 · Tier-aware walker materials, readiness & crowd regression"
     expect(customShaderCount).toBe(0);
   });
 
-  it("keeps full crowd count, bidirectional walkers, protected children, and zero civilian traffic", () => {
+  it("keeps full crowd count, bidirectional walkers, protected children, and street traffic", () => {
     const actors = createInitialActors();
     expect(actors).toHaveLength(28);
     expect(FOOTPATH_WALKER_SPECS.length).toBeGreaterThanOrEqual(16);
-    expect(createInitialTraffic()).toHaveLength(0);
+    expect(createInitialTraffic().length).toBeGreaterThanOrEqual(10);
 
     const children = actors.filter((a) => a.ageGroup === "child");
     expect(children).toHaveLength(2);

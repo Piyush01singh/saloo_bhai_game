@@ -36,7 +36,7 @@ const browser = await chromium.launch({
   args: ["--use-angle=d3d11", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required", "--mute-audio"]
 });
 const page = await browser.newPage(mobile
-  ? { viewport: { width: 844, height: 390 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }
+  ? { viewport: { width: Number(opt("width", 844)), height: Number(opt("height", 390)) }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }
   : { viewport: { width: Number(opt("width", 960)), height: Number(opt("height", 540)) } });
 const report = { url, name, errors: [], cues: [], evals: [], fps: [], failedRequests: [] };
 page.on("console", (m) => { if (m.type() === "error") report.errors.push(m.text()); });
