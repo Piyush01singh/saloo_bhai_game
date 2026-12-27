@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { ActorState } from "../contracts";
+import { addCityLight } from "./gfx/surfaces";
 
 const MODELS = {
   kabir_hero: { file: "kabir-hero", height: 1.78, fallback: "man" },
@@ -22,6 +23,8 @@ export interface SeatedIkTargets {
   tapOffset?: number;
   wink?: number;
   speaking?: boolean;
+  /** Full body orientation for riders in a tilting vehicle. */
+  rootQuat?: THREE.Quaternion;
 }
 
 interface SavedTransform {
@@ -273,6 +276,16 @@ export class GltfCastLibrary {
     return request;
   }
 
+  /** Just the driver, for the home-page backdrop. */
+  async preloadHero(): Promise<void> {
+    try {
+      const gltf = await this.load(MODELS.kabir_hero.file);
+      this.cache.set("kabir_hero", { gltf, scanned: true });
+    } catch {
+      this.requests.delete(MODELS.kabir_hero.file);
+    }
+  }
+
   async preload(onReady: (key: CastModelKey) => void): Promise<void> {
     const loadModel = async (key: CastModelKey) => {
       const model = MODELS[key];
@@ -355,9 +368,10 @@ export class GltfCastLibrary {
               color: tint,
               emissive: new THREE.Color("#ffffff"),
               emissiveMap: walkerMap,
-              emissiveIntensity: 0.16
+              emissiveIntensity: 0.07
             });
             lambert.name = mName || `${key}_walker`;
+            addCityLight(lambert, 1.2);
             return lambert;
           }
 
@@ -372,7 +386,7 @@ export class GltfCastLibrary {
             }
             m.flatShading = false;
             m.emissive.setHex(0xffffff);
-            m.emissiveIntensity = 0.14;
+            m.emissiveIntensity = 0.07;
             m.roughness = Math.min(m.roughness, 0.85);
             m.metalness = Math.min(m.metalness, 0.04);
           } else if (mName.startsWith("Face_") || mName.startsWith("Skin_")) {
@@ -403,6 +417,7 @@ export class GltfCastLibrary {
             m.emissive.copy(m.color);
             m.emissiveIntensity = 0.1;
           }
+          addCityLight(m, 1.2);
           return m;
         });
         mesh.material = Array.isArray(mesh.material) ? updatedMats : updatedMats[0];
@@ -494,7 +509,8 @@ export function updateGltfHumanRig(
   const first = rig.lastPose === null;
   rig.lastPose = actor.pose;
   rig.root.position.set(actor.position.x, actor.position.y, actor.position.z);
-  rig.root.rotation.set(0, actor.yaw, 0);
+  if (ikTargets?.rootQuat) rig.root.quaternion.copy(ikTargets.rootQuat);
+  else rig.root.rotation.set(0, actor.yaw, 0);
   const b = rig.bones;
 
   // Remove last frame's additive gaze even when the mixer skips an unchanged track.
