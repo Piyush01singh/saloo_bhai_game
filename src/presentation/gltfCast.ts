@@ -239,12 +239,53 @@ export class GltfCastLibrary {
 
     const bones: GltfHumanRig["bones"] = {};
     const restPose = new Map<THREE.Object3D, SavedTransform>();
+    const isExtra = actor.role !== "lead";
     cloned.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.frustumCulled = false;
         mesh.castShadow = actor.role === "lead";
         mesh.receiveShadow = true;
+
+        // Material adjustments (Phase 15): lift hero cast face/clothing readability with ZERO extra lights,
+        // and vary pedestrian/extra clothing colors so extras do not look like identical cloned green shirts!
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const updatedMats = mats.map((orig) => {
+          if (!(orig as THREE.MeshStandardMaterial).isMeshStandardMaterial) return orig;
+          const m = (orig as THREE.MeshStandardMaterial).clone();
+          const mName = m.name || "";
+          if (mName.startsWith("Face_") || mName.startsWith("Skin_")) {
+            // Subtle texture- and tint-preserving ambient skin lift so faces read clearly without washing out
+            if (m.map) {
+              m.emissiveMap = m.map;
+            }
+            m.emissive.copy(m.color);
+            m.emissiveIntensity = 0.22;
+            m.roughness = Math.min(m.roughness, 0.62);
+          } else if (mName.includes("Polo") || mName.includes("Jacket") || mName.includes("Shirt") || mName.includes("Cardigan") || mName.includes("Tee")) {
+            if (isExtra) {
+              m.map = null;
+              m.color.set(actor.garmentColor);
+            }
+            if (m.map) {
+              m.emissiveMap = m.map;
+            }
+            m.emissive.copy(m.color);
+            m.emissiveIntensity = 0.1;
+          } else if (mName.includes("Chino") || mName.includes("Jeans")) {
+            if (isExtra) {
+              m.map = null;
+              m.color.set(actor.garmentSecondary);
+            }
+            if (m.map) {
+              m.emissiveMap = m.map;
+            }
+            m.emissive.copy(m.color);
+            m.emissiveIntensity = 0.1;
+          }
+          return m;
+        });
+        mesh.material = Array.isArray(mesh.material) ? updatedMats : updatedMats[0];
       }
       const n = obj.name;
       if (
