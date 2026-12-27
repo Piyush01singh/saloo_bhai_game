@@ -1,4 +1,4 @@
-# Reel Run — Aakhri Show .
+# Reel Run — Aakhri Show 
 A compact, freely traversable 3D browser narrative driving game set in **Noorabad**, built with **TypeScript**, **Three.js (WebGL2)**, and **Vite**.
 
 > At 11:30 PM the last screening at Naaz Cinema goes blank on a shot of a forest bridge. The final reel is missing. The red open-top jeep in the picture has Kabir's number plate: **NB 04 2711**.
