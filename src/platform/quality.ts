@@ -32,8 +32,13 @@ export class AdaptiveQualityManager {
 
   get currentTier(): QualityTier { return this.tier; }
 
-  recordFrame(dtMs: number): QualityState | null {
+  /**
+   * workMs is the measured CPU+GPU cost of the frame. When it is small, a long interval comes from
+   * a capped display, battery saver or background pane, and lowering quality would not help.
+   */
+  recordFrame(dtMs: number, workMs?: number | null): QualityState | null {
     if (!Number.isFinite(dtMs) || dtMs <= 0) return null;
+    if (workMs != null && workMs < 12) dtMs = Math.min(dtMs, Math.max(workMs, 16));
     this.samples.push(Math.min(dtMs, 250));
     if (this.samples.length > this.maxSamples) {
       this.samples.shift();

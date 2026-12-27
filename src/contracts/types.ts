@@ -164,7 +164,39 @@ export type GameEvent =
   | { type: "ChapterUnlocked"; chapterId: string }
   | { type: "ChapterFinished"; run: number; chapter: string }
   | { type: "SceneStarted"; sceneId: string }
-  | { type: "SceneEnded"; sceneId: string; skipped: boolean };
+  | { type: "SceneEnded"; sceneId: string; skipped: boolean }
+  /** strength 0..1 from the contact impulse, so sound, camera and damage all scale with the real hit. */
+  | { type: "VehicleImpact"; with: "building" | "traffic" | "police" | "prop"; targetId: string; strength: number; position: Vec3; tick: number }
+  | { type: "NearMiss"; targetId: string; gapM: number; tick: number }
+  | { type: "DriftEnded"; seconds: number; meters: number; tick: number }
+  | { type: "PoliceWrecked"; unitId: string; tick: number };
+
+export interface Quat { x: number; y: number; z: number; w: number }
+
+/** Knockable street object simulated as a rigid body. */
+export interface PropState {
+  id: string;
+  kind: "cone" | "crate" | "barrel" | "barricade" | "fruit_cart" | "bin";
+  position: Vec3;
+  rotation: Quat;
+  size: Vec3; // full extents
+  knocked: boolean;
+}
+
+/** Arcade run shown on the HUD and result card. Owned by src/arcade. */
+export interface ArcadeRunState {
+  score: number;
+  combo: number; // 1..8 multiplier
+  comboTimerSec: number;
+  distanceM: number;
+  nearMisses: number;
+  driftSec: number;
+  propsHit: number;
+  policeWrecked: number;
+  elapsedSec: number;
+  level: number;
+  popups: { id: number; label: string; labelHi: string; points: number }[];
+}
 
 export type MissionCommand =
   | { type: "BeginAction"; run: number; step: Step; attempt: number }
@@ -255,11 +287,20 @@ export interface JeepState {
   wheelSpin: number;
   braking: boolean;
   reversing: boolean;
+  /** Body rotation from the physics engine; when set, the renderer uses it instead of yaw/pitch/roll. */
+  rotation?: Quat;
+  /** Sideways speed of the rear axle in m/s; drives skid marks, tyre smoke and screech. */
+  slip?: number;
+  drifting?: boolean;
+  nitro?: number; // 0..1 tank
+  nitroActive?: boolean;
+  damage?: number; // 0..1
+  wheelContact?: [boolean, boolean, boolean, boolean];
 }
 
 export interface TrafficVehicleState {
   id: string;
-  kind: "rickshaw" | "scooter" | "bicycle" | "handcart" | "bus" | "milk_van";
+  kind: "rickshaw" | "scooter" | "bicycle" | "handcart" | "bus" | "milk_van" | "taxi" | "sedan" | "truck";
   laneId: string;
   progress: number;
   speed: number;
@@ -274,6 +315,8 @@ export interface TrafficVehicleState {
   length: number;
   width: number;
   height: number;
+  rotation?: Quat;
+  hit?: boolean;
 }
 
 export interface WildlifeState {
@@ -333,6 +376,8 @@ export interface PursuitUnitState {
   cellId: string;
   active: boolean;
   sweepAngle?: number;
+  rotation?: Quat;
+  wrecked?: boolean;
 }
 
 export interface PursuitState {
@@ -372,6 +417,7 @@ export interface InputState {
   firearmFirePressed: boolean;
   firearmHolsterPressed: boolean;
   gesturePressed: boolean;
+  nitro?: number; // 0..1
 }
 
 export interface StartPreset {
@@ -437,6 +483,8 @@ export interface SimulationSnapshot {
   actors: ActorState[];
   traffic: TrafficVehicleState[];
   wildlife: WildlifeState[];
+  props?: PropState[];
+  arcade?: ArcadeRunState | null;
   pursuit: PursuitState;
   itemOwners: Record<ItemId, ItemOwner>;
   facts: string[];

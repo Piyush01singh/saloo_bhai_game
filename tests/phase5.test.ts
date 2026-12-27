@@ -97,6 +97,14 @@ describe("Phase 5 · Release validation, migrations, cache, quality & reuse", ()
     expect(mgr.getState().renderScale).toBe(0.9);
   });
 
+  it("keeps quality when the display is capped but the frame itself is cheap", () => {
+    const mgr = new AdaptiveQualityManager("medium");
+    for (let i = 0; i < 200; i++) mgr.recordFrame(100, 4);
+    expect(mgr.currentTier).toBe("high");
+    for (let i = 0; i < 8; i++) mgr.recordFrame(100, 90);
+    expect(mgr.currentTier).toBe("low");
+  });
+
   it("adapts quality downward under slow frames with hysteresis", () => {
     const mgr = new AdaptiveQualityManager("high");
     let changed = null;

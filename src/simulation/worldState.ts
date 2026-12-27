@@ -7,6 +7,7 @@ import type {
   ItemOwner,
   JeepState,
   Lead,
+  PropState,
   ProtectedBay,
   PursuitState,
   SpeedHump,
@@ -165,6 +166,7 @@ export interface SimCoreState {
   jeep: JeepState;
   actors: ActorState[];
   traffic: TrafficVehicleState[];
+  props?: PropState[];
   wildlife: WildlifeState[];
   pursuit: PursuitState;
   itemOwners: Record<ItemId, ItemOwner>;

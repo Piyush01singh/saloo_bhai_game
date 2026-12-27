@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GpuTimer } from "../platform/gpuTimer";
 import type { SceneDef, QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
 import { jeepObstructsView } from "../systems/actors";
 import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
@@ -51,6 +52,9 @@ export class NoorabadRenderer implements RendererPort {
   private physicsBackend: "rapier" | "fallback" = "fallback";
   private castStreamingStarted = false;
   private upgradeQueue = new Set<string>();
+  private gpuTimer: GpuTimer | null = null;
+  /** Measured cost of the last frame; null until the GPU has reported one. */
+  workMs: number | null = null;
   private tmpLandmark = new THREE.Vector3();
   private camFwd = new THREE.Vector3();
   private wheel10World = new THREE.Vector3();
@@ -129,6 +133,7 @@ export class NoorabadRenderer implements RendererPort {
         return;
       }
       this.renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false, powerPreference: "high-performance" });
+      this.gpuTimer = new GpuTimer(gl);
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * this.renderScale);
       this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
       this.renderer.shadowMap.enabled = true;
@@ -146,6 +151,12 @@ export class NoorabadRenderer implements RendererPort {
       this.unsupported = true;
       container.innerHTML = `<div class="compat-error"><h2>Unable to Initialize 3D Graphics</h2><p>Your device could not start WebGL2.</p></div>`;
     }
+  }
+
+  /** Compiles every shader while the menu is up, so the first gameplay frame does not freeze. */
+  async prewarm(): Promise<void> {
+    if (!this.renderer) return;
+    await this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
   }
 
   applyQuality(tier: QualityTier, renderScale: number, reducedShake: boolean): void {
@@ -642,8 +653,12 @@ export class NoorabadRenderer implements RendererPort {
     this.impactFx.update(dt, this.camera.position);
 
     const profRenderStart = performance.now();
+    this.gpuTimer?.begin();
     this.renderer.render(this.scene, this.camera);
+    this.gpuTimer?.end();
     const profEnd = performance.now();
+    const gpuMs = this.gpuTimer?.lastMs ?? null;
+    this.workMs = gpuMs === null ? null : Math.max(gpuMs, profEnd - profT0);
     const profPrev = (window as unknown as Record<string, Record<string, number>>).__REEL_RUN_PROF__;
     const totalMs = profEnd - profT0;
     if (!profPrev || totalMs > (profPrev.worstTotalMs ?? 0)) {
@@ -674,7 +689,9 @@ export class NoorabadRenderer implements RendererPort {
       vehiclesTotal: 1 + snapshot.traffic.length + pursuitVehicles,
       physicsBackend: this.physicsBackend,
       tier: this.currentTier,
-      renderScale: this.renderScale
+      renderScale: this.renderScale,
+      gpuMs: gpuMs === null ? null : Number(gpuMs.toFixed(2)),
+      cpuMs: Number(totalMs.toFixed(2))
     };
   }
 

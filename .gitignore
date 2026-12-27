@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 *.local
+playtest-out/
 .DS_Store
 Thumbs.db
 .superpowers/

@@ -154,6 +154,7 @@ export class GameApp {
     this.state = this.buildSimFromStart(START_PRESETS[0], "kabir", ["meera", "raghu"]);
     this.renderer.mount(viewport);
     this.syncQuality();
+    void this.renderer.prewarm?.();
     this.input = new InputController(viewport);
     this.bindWindowEvents();
     void this.hydrateFromStorage().finally(() => { this.loading = false; });
@@ -288,7 +289,7 @@ export class GameApp {
       const dtReal = (nowMs - this.lastMs) / 1000;
       this.lastMs = nowMs;
       if (this.settings.adaptiveQuality && renderedLastFrame && !this.clock.isSuspended()) {
-        const change = this.qualityManager.recordFrame(dtReal * 1000);
+        const change = this.qualityManager.recordFrame(dtReal * 1000, this.renderer.workMs);
         if (change) {
           this.renderer.applyQuality(change.tier, change.renderScale, this.settings.reducedShake);
         }
@@ -829,6 +830,7 @@ export class GameApp {
       actors: this.state.actors,
       traffic: this.state.traffic,
       wildlife: this.state.wildlife,
+      props: this.state.props,
       pursuit: this.state.pursuit,
       itemOwners: this.state.itemOwners,
       facts: Array.from(this.state.facts),
