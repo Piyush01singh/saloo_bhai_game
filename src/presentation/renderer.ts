@@ -132,7 +132,7 @@ export class NoorabadRenderer implements RendererPort {
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.38;
+      this.renderer.toneMappingExposure = 1.44;
       // Keep image-based lighting local to reflective surfaces.
       this.envMapTex = buildNightCityEnvMap(this.renderer);
       this.scene.environment = null;

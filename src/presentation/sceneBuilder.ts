@@ -528,7 +528,7 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 4.2, 6);
   const trunkMat = new THREE.MeshStandardMaterial({ color: "#2e241b", roughness: 0.95 });
   const canopyGeo = new THREE.DodecahedronGeometry(2.3, 0);
-  const canopyMat = new THREE.MeshStandardMaterial({ color: "#1d3020", roughness: 0.9 });
+  const canopyMat = new THREE.MeshStandardMaterial({ color: "#28462f", roughness: 0.88 });
   const treeCoords: [number, number][] = [
     [142, -74], [134, -96], [122, -97], [156, -78], [158, -94],
     [48, -96], [36, -96], [24, -76], [18, -96], [8, -74], [160, -28]
@@ -553,6 +553,26 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     canopies.setMatrixAt(i, dummy.matrix);
   });
   ghatGroup.add(trunks, canopies);
+
+  // Warm reflective roadside cat-eye bollards guiding drivers cleanly through the forest & bridge approach (1 InstancedMesh!)
+  const bollardCoords: [number, number][] = [];
+  for (let bx = 120; bx <= 150; bx += 6) {
+    bollardCoords.push([bx, -82.0], [bx, -90.0]);
+  }
+  for (let bx = 46; bx <= 66; bx += 5) {
+    bollardCoords.push([bx, -82.4], [bx, -89.8]);
+  }
+  const bollardGeo = new THREE.CylinderGeometry(0.09, 0.11, 0.85, 6);
+  const bollardMat = new THREE.MeshStandardMaterial({ color: "#d8a441", emissive: "#e8a538", emissiveIntensity: 0.45, roughness: 0.45 });
+  const bollards = new THREE.InstancedMesh(bollardGeo, bollardMat, bollardCoords.length);
+  bollardCoords.forEach(([bx, bz], i) => {
+    dummy.position.set(bx, 0.42, bz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    bollards.setMatrixAt(i, dummy.matrix);
+  });
+  ghatGroup.add(bollards);
   root.add(ghatGroup);
 
   // Batched streetlamp poles & bulbs (2 draw calls instead of 12!)
@@ -594,7 +614,7 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     rainPositions[i * 6 + 5] = rz;
   }
   rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
-  const rainMat = new THREE.LineBasicMaterial({ color: "#b8d0dc", transparent: true, opacity: 0.28 });
+  const rainMat = new THREE.LineBasicMaterial({ color: "#c4dae6", transparent: true, opacity: 0.34 });
   const rainLines = new THREE.LineSegments(rainGeo, rainMat);
   rainLines.frustumCulled = false;
   root.add(rainLines);

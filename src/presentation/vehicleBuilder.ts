@@ -591,17 +591,34 @@ export function buildWildlifeMesh(w: WildlifeState): THREE.Group {
   const g = new THREE.Group();
   g.name = `wildlife:${w.id}`;
   if (w.kind === "deer") {
-    const fur = new THREE.MeshStandardMaterial({ color: "#8c6540", roughness: 0.9 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.48, 1.15), fur);
-    body.position.y = 0.78;
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.48, 0.24), fur);
-    neck.position.set(0, 1.1, 0.48);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.36), fur);
-    head.position.set(0, 1.32, 0.62);
-    g.add(body, neck, head);
-    for (const [lx, lz] of [[0.14, 0.38], [-0.14, 0.38], [0.14, -0.38], [-0.14, -0.38]]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.03, 0.68, 6), fur);
-      leg.position.set(lx, 0.34, lz);
+    // Phase 28: Warm-toned chital-inspired silhouette readable against dark forest at night
+    const fur = new THREE.MeshStandardMaterial({ color: "#b8864f", roughness: 0.85, emissive: "#4a321a", emissiveIntensity: 0.16 });
+    const belly = new THREE.MeshStandardMaterial({ color: "#e6d2ad", roughness: 0.88, emissive: "#3b301f", emissiveIntensity: 0.12 });
+    const antlerMat = new THREE.MeshStandardMaterial({ color: "#d6c8ad", roughness: 0.78 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.48, 1.18), fur);
+    body.position.y = 0.82;
+    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.96), belly);
+    chest.position.set(0, 0.62, 0.04);
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.5, 0.25), fur);
+    neck.position.set(0, 1.14, 0.5);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.21, 0.38), fur);
+    head.position.set(0, 1.38, 0.66);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.12), belly);
+    tail.position.set(0, 0.86, -0.62);
+    g.add(body, chest, neck, head, tail);
+    // Ears + slim antlers for unmistakable deer silhouette
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.18, 0.09), fur);
+      ear.position.set(side * 0.13, 1.5, 0.56);
+      ear.rotation.z = side * -0.35;
+      const antler = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.025, 0.34, 5), antlerMat);
+      antler.position.set(side * 0.09, 1.62, 0.6);
+      antler.rotation.z = side * -0.28;
+      g.add(ear, antler);
+    }
+    for (const [lx, lz] of [[0.15, 0.4], [-0.15, 0.4], [0.15, -0.4], [-0.15, -0.4]]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.03, 0.72, 6), fur);
+      leg.position.set(lx, 0.36, lz);
       g.add(leg);
     }
   } else {
