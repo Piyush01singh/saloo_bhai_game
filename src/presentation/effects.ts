@@ -3,8 +3,8 @@ import type { QualityTier } from "../contracts";
 
 /**
  * Generates a lightweight procedural night-city reflection environment map via PMREMGenerator.
- * Gives the red jeep, chrome bumpers, mirrors, windshield, river, and wet asphalt genuine
- * night specular reflections (indigo sky, sodium gold, Naaz red neon, pharmacy cyan) with zero extra render passes.
+ * Applied ONLY to the hero jeep (paint, chrome, mirrors, windshield) — NOT scene.environment —
+ * so roads, buildings, trees, and people avoid full per-pixel IBL shader cost!
  */
 export function buildNightCityEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   const canvas = document.createElement("canvas");
@@ -100,6 +100,40 @@ export function buildWetReflectionStreaks(): THREE.InstancedMesh {
   return inst;
 }
 
+function createSoftMistTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  g.addColorStop(0.0, "rgba(235, 244, 248, 0.85)");
+  g.addColorStop(0.35, "rgba(205, 224, 232, 0.42)");
+  g.addColorStop(0.7, "rgba(180, 204, 214, 0.12)");
+  g.addColorStop(1.0, "rgba(180, 204, 214, 0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createSoftRippleTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(32, 32, 14, 32, 32, 30);
+  g.addColorStop(0.0, "rgba(255,255,255,0)");
+  g.addColorStop(0.55, "rgba(218,238,246,0.58)");
+  g.addColorStop(0.78, "rgba(218,238,246,0.22)");
+  g.addColorStop(1.0, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 interface SprayParticle {
   active: boolean;
   life: number;
@@ -121,7 +155,7 @@ interface SplashRing {
 }
 
 /**
- * Lightweight batched tyre spray & ground rain splash ring system (2 draw calls total!).
+ * Lightweight batched soft-radial tyre spray & feathered ground rain splash ripples (2 draw calls total!).
  */
 export class WeatherEffectsSystem {
   readonly group = new THREE.Group();
@@ -130,48 +164,52 @@ export class WeatherEffectsSystem {
   private spray: SprayParticle[] = [];
   private splashes: SplashRing[] = [];
   private dummy = new THREE.Object3D();
+  private tmpColor = new THREE.Color();
   private spawnAccum = 0;
   private qualityScale = 1.0;
 
   constructor() {
     const sprayCount = 64;
-    const sprayGeo = new THREE.PlaneGeometry(0.32, 0.32);
+    const sprayGeo = new THREE.PlaneGeometry(0.42, 0.42);
     const sprayMat = new THREE.MeshBasicMaterial({
-      color: "#d4e6ee",
+      map: createSoftMistTexture(),
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.36,
       depthWrite: false,
       side: THREE.DoubleSide
     });
     this.sprayMesh = new THREE.InstancedMesh(sprayGeo, sprayMat, sprayCount);
     this.sprayMesh.frustumCulled = false;
     for (let i = 0; i < sprayCount; i++) {
-      this.spray.push({ active: false, life: 0, maxLife: 0.4, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, scale: 0 });
+      this.spray.push({ active: false, life: 0, maxLife: 0.38, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, scale: 0 });
       this.dummy.position.set(0, -10, 0);
       this.dummy.scale.setScalar(0.001);
       this.dummy.updateMatrix();
       this.sprayMesh.setMatrixAt(i, this.dummy.matrix);
+      this.sprayMesh.setColorAt(i, new THREE.Color(1, 1, 1));
     }
     this.group.add(this.sprayMesh);
 
-    const splashCount = 40;
-    const splashGeo = new THREE.RingGeometry(0.14, 0.2, 12);
+    const splashCount = 36;
+    const splashGeo = new THREE.PlaneGeometry(0.5, 0.5);
     splashGeo.rotateX(-Math.PI / 2);
     const splashMat = new THREE.MeshBasicMaterial({
-      color: "#cde4ed",
+      map: createSoftRippleTexture(),
       transparent: true,
-      opacity: 0.38,
-      depthWrite: false
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
     });
     this.splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, splashCount);
     this.splashMesh.frustumCulled = false;
     for (let i = 0; i < splashCount; i++) {
       this.splashes.push({
-        life: Math.random() * 0.6,
-        maxLife: 0.45 + Math.random() * 0.25,
+        life: Math.random() * 0.55,
+        maxLife: 0.42 + Math.random() * 0.28,
         x: (Math.random() - 0.5) * 26,
         z: (Math.random() - 0.5) * 26
       });
+      this.splashMesh.setColorAt(i, new THREE.Color(1, 1, 1));
     }
     this.group.add(this.splashMesh);
   }
@@ -192,31 +230,31 @@ export class WeatherEffectsSystem {
     const showRainFx = rainIntensity > 0.05 && this.qualityScale > 0.05;
     this.splashMesh.visible = showRainFx;
 
-    // 1. Batched tyre spray behind rear wheels when driving on wet road
+    // 1. Soft radial misty tyre spray behind rear wheels
     const absSpd = Math.abs(jeepSpeed);
     const fwdX = Math.sin(jeepYaw);
     const fwdZ = Math.cos(jeepYaw);
     const rightX = -Math.cos(jeepYaw);
     const rightZ = Math.sin(jeepYaw);
 
-    if (showRainFx && absSpd > 2.0) {
-      this.spawnAccum += dt * Math.min(48, absSpd * 4.5 * rainIntensity * this.qualityScale);
+    if (showRainFx && absSpd > 2.2) {
+      this.spawnAccum += dt * Math.min(44, absSpd * 4.2 * rainIntensity * this.qualityScale);
       while (this.spawnAccum >= 1) {
         this.spawnAccum -= 1;
         const slot = this.spray.find((p) => !p.active);
         if (!slot) break;
-        const side = Math.random() < 0.5 ? -0.82 : 0.82;
-        const rearOffset = jeepSpeed >= 0 ? -1.45 : 1.45;
+        const side = Math.random() < 0.5 ? -0.84 : 0.84;
+        const rearOffset = jeepSpeed >= 0 ? -1.48 : 1.48;
         slot.active = true;
         slot.life = 0;
-        slot.maxLife = 0.28 + Math.random() * 0.22;
-        slot.x = jeepPos.x + fwdX * rearOffset + rightX * side;
+        slot.maxLife = 0.26 + Math.random() * 0.2;
+        slot.x = jeepPos.x + fwdX * rearOffset + rightX * side + (Math.random() - 0.5) * 0.14;
         slot.y = 0.14 + Math.random() * 0.08;
-        slot.z = jeepPos.z + fwdZ * rearOffset + rightZ * side;
-        slot.vx = -fwdX * jeepSpeed * 0.15 + (Math.random() - 0.5) * 0.7;
-        slot.vy = 0.9 + Math.min(1.6, absSpd * 0.09);
-        slot.vz = -fwdZ * jeepSpeed * 0.15 + (Math.random() - 0.5) * 0.7;
-        slot.scale = 0.55 + Math.random() * 0.5;
+        slot.z = jeepPos.z + fwdZ * rearOffset + rightZ * side + (Math.random() - 0.5) * 0.14;
+        slot.vx = -fwdX * jeepSpeed * 0.16 + (Math.random() - 0.5) * 0.65;
+        slot.vy = 0.72 + Math.min(1.25, absSpd * 0.08);
+        slot.vz = -fwdZ * jeepSpeed * 0.16 + (Math.random() - 0.5) * 0.65;
+        slot.scale = 0.42 + Math.random() * 0.42;
       }
     }
 
@@ -239,19 +277,25 @@ export class WeatherEffectsSystem {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      p.vy -= 2.6 * dt;
+      p.vy -= 2.2 * dt;
       const t = p.life / p.maxLife;
-      const s = p.scale * (0.6 + t * 1.4) * (1 - t * 0.5);
+      const s = p.scale * (0.65 + t * 1.15);
+      const fade = Math.max(0.0, 1 - t * t);
       this.dummy.position.set(p.x, Math.max(0.08, p.y), p.z);
       this.dummy.lookAt(camPos);
       this.dummy.scale.setScalar(s);
       this.dummy.updateMatrix();
       this.sprayMesh.setMatrixAt(i, this.dummy.matrix);
+      this.tmpColor.setRGB(0.84 * fade, 0.91 * fade, 0.95 * fade);
+      this.sprayMesh.setColorAt(i, this.tmpColor);
     }
     this.sprayMesh.visible = anySpray;
-    if (anySpray) this.sprayMesh.instanceMatrix.needsUpdate = true;
+    if (anySpray) {
+      this.sprayMesh.instanceMatrix.needsUpdate = true;
+      if (this.sprayMesh.instanceColor) this.sprayMesh.instanceColor.needsUpdate = true;
+    }
 
-    // 2. Batched ground rain splash rings around camera
+    // 2. Feathered fading ground rain splash ripples
     if (showRainFx) {
       const activeCount = Math.floor(this.splashes.length * Math.min(1, rainIntensity * this.qualityScale));
       this.splashMesh.count = activeCount;
@@ -260,18 +304,22 @@ export class WeatherEffectsSystem {
         sp.life += dt;
         if (sp.life >= sp.maxLife) {
           sp.life = 0;
-          sp.maxLife = 0.4 + Math.random() * 0.25;
+          sp.maxLife = 0.42 + Math.random() * 0.28;
           sp.x = camTarget.x + (Math.random() - 0.5) * 26;
           sp.z = camTarget.z + (Math.random() - 0.5) * 26;
         }
         const t = sp.life / sp.maxLife;
-        this.dummy.position.set(sp.x, 0.058, sp.z);
+        const fade = Math.max(0.0, (1 - t) * (1 - t));
+        this.dummy.position.set(sp.x, 0.059, sp.z);
         this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.setScalar(0.35 + t * 1.45);
+        this.dummy.scale.setScalar(0.35 + t * 1.15);
         this.dummy.updateMatrix();
         this.splashMesh.setMatrixAt(i, this.dummy.matrix);
+        this.tmpColor.setRGB(fade, fade, fade);
+        this.splashMesh.setColorAt(i, this.tmpColor);
       }
       this.splashMesh.instanceMatrix.needsUpdate = true;
+      if (this.splashMesh.instanceColor) this.splashMesh.instanceColor.needsUpdate = true;
     }
   }
 }

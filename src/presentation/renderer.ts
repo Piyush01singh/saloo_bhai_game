@@ -5,6 +5,7 @@ import { GltfCastLibrary, updateGltfHumanRig, type GltfHumanRig } from "./gltfCa
 import { WeatherEffectsSystem, buildNightCityEnvMap, buildWetReflectionStreaks } from "./effects";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
+  applyJeepEnvMap,
   buildJeepVisual,
   buildPursuitUnitMesh,
   buildTrafficMesh,
@@ -39,6 +40,9 @@ export class NoorabadRenderer implements RendererPort {
   private moonLight: THREE.DirectionalLight;
   private lastView = "";
   private tmpLandmark = new THREE.Vector3();
+  private wheel10World = new THREE.Vector3();
+  private wheel2World = new THREE.Vector3();
+  private mirrorWorld = new THREE.Vector3();
 
   setShot(scene: SceneDef | null, elapsed: number): void {
     this.shot = scene?.cameraPreset;
@@ -108,10 +112,11 @@ export class NoorabadRenderer implements RendererPort {
       this.renderer.shadowMap.type = THREE.BasicShadowMap;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.38;
-      // Procedural night-city environment map for jeep paint, chrome, windshield & wet road reflections
+      // Jeep-ONLY night-city environment map (NO global scene.environment!)
+      // Gives jeep paint, chrome, mirrors & glass crisp reflections without paying IBL cost on roads/buildings/cast.
       this.envMapTex = buildNightCityEnvMap(this.renderer);
-      this.scene.environment = this.envMapTex;
-      this.scene.environmentIntensity = 0.65;
+      this.scene.environment = null;
+      applyJeepEnvMap(this.jeepVis, this.envMapTex);
       container.innerHTML = "";
       container.appendChild(this.renderer.domElement);
     } catch {
@@ -178,17 +183,25 @@ export class NoorabadRenderer implements RendererPort {
       this.renderer.domElement.style.filter = film ? "grayscale(1) sepia(.24) contrast(1.16)" : "";
     }
 
-    // Update hero jeep
+    // Update hero jeep & compute live world-space IK rim targets (10 o'clock & 2 o'clock on steering wheel!)
     updateJeepVisual(this.jeepVis, snapshot.jeep);
 
     if (bridge) {
-      this.jeepVis.root.position.set(filmX,0,-86);
-      this.jeepVis.root.rotation.y = -Math.PI/2;
+      this.jeepVis.root.position.set(filmX, 0, -86);
+      this.jeepVis.root.rotation.y = -Math.PI / 2;
     }
     if (cut) {
-      this.jeepVis.mirror.rotation.z = .24 * Math.max(0,1 - (t%3.2)*1.6);
-      if (insert && t > 5.65) this.jeepVis.dashPanel.rotation.x = Math.min(1.3,(t-5.65)*4);
+      this.jeepVis.mirror.rotation.z = 0.24 * Math.max(0, 1 - (t % 3.2) * 1.6);
+      if (insert && t > 5.65) this.jeepVis.dashPanel.rotation.x = Math.min(1.3, (t - 5.65) * 4);
     }
+    this.jeepVis.root.updateMatrixWorld(true);
+    // Steering wheel TorusGeometry lies in its local XY plane (radius 0.18).
+    // In jeep-local coords: +X is left (10 o'clock), -X is right (2 o'clock), +Y is top!
+    this.wheel10World.set(0.156, 0.09, 0);
+    this.wheel2World.set(-0.156, 0.09, 0);
+    this.jeepVis.steeringWheel.localToWorld(this.wheel10World);
+    this.jeepVis.steeringWheel.localToWorld(this.wheel2World);
+    this.jeepVis.mirror.getWorldPosition(this.mirrorWorld);
 
     // Sync actors (realistic sleepers, leads, bystanders)
     const activeActorIds = new Set<string>();
@@ -207,27 +220,33 @@ export class NoorabadRenderer implements RendererPort {
       if (distance > 55 && actor.role !== "lead") { rig.root.visible = false; continue; }
       if (distance > 25 && actor.role !== "lead" && snapshot.tick % 4) continue;
       const effectiveActor = bridge ? { ...actor, pose: "sit" as const, seat: "driver" as const } : actor;
+      if (bridge) {
+        effectiveActor.position = { x: filmX - 0.1, y: 0.72, z: -86.46 };
+        effectiveActor.yaw = -Math.PI / 2;
+      }
       if ("isGltf" in rig) {
-        updateGltfHumanRig(rig, effectiveActor, timeSec);
+        let mirrorBlend = 0;
+        let tapOffset = 0;
+        if (cut && driver && t < 6.4) {
+          const phase = t % 3.2;
+          mirrorBlend = Math.min(1, phase * 3, Math.max(0, (1.3 - phase) * 3));
+          for (const beat of [2.15, 2.55]) {
+            tapOffset = Math.max(tapOffset, 0.07 * Math.max(0, 1 - Math.abs(phase - beat) * 6));
+          }
+          if (rig.bones.head) rig.bones.head.rotation.y = 0.28 * Math.sin(phase * 1.6);
+        }
+        updateGltfHumanRig(rig, effectiveActor, timeSec, {
+          wheelLeftWorld: this.wheel10World,
+          wheelRightWorld: this.wheel2World,
+          mirrorWorld: this.mirrorWorld,
+          mirrorBlend,
+          tapOffset
+        });
       } else {
         updateHumanRig(rig, effectiveActor, timeSec);
-      }
-      if (bridge) {
-        rig.root.position.set(filmX - 0.1, 0.72, -86.46);
-        rig.root.rotation.y = -Math.PI / 2;
-      }
-      if (cut && driver && t < 6.4) {
-        const phase = t % 3.2;
-        const reach = Math.min(1, phase * 3, Math.max(0, (1.3 - phase) * 3));
-        if ("isGltf" in rig) {
-          if (rig.bones.upperArmL) rig.bones.upperArmL.rotation.x -= 0.78 * reach;
-          if (rig.bones.lowerArmL) rig.bones.lowerArmL.rotation.x -= 0.72 * reach;
-          if (rig.bones.head) rig.bones.head.rotation.y = 0.28 * Math.sin(phase * 1.6);
-          for (const beat of [2.15, 2.55]) {
-            const tap = Math.max(0, 1 - Math.abs(phase - beat) * 6);
-            if (rig.bones.lowerArmR) rig.bones.lowerArmR.rotation.x += 0.34 * tap;
-          }
-        } else {
+        if (cut && driver && t < 6.4) {
+          const phase = t % 3.2;
+          const reach = Math.min(1, phase * 3, Math.max(0, (1.3 - phase) * 3));
           rig.leftArm.rotation.x -= 1.43 * reach;
           rig.leftArm.rotation.z = 0.86 * reach;
           rig.head.rotation.y = 0.27 * Math.sin(phase * 1.6);
@@ -439,6 +458,7 @@ export class NoorabadRenderer implements RendererPort {
     this.trafficMeshes.clear();
     this.wildlifeMeshes.clear();
     this.pursuitMeshes.clear();
+    applyJeepEnvMap(this.jeepVis, null);
     this.envMapTex?.dispose();
     this.envMapTex = null;
     this.renderer?.dispose();

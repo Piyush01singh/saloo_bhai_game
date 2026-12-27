@@ -18,6 +18,7 @@ export interface JeepVisual {
   dryCase: THREE.Mesh;
   b2Case: THREE.Mesh;
   brakeLights: THREE.Mesh[];
+  reflectiveMaterials: THREE.MeshStandardMaterial[];
 }
 
 export function buildJeepVisual(): JeepVisual {
@@ -125,15 +126,16 @@ export function buildJeepVisual(): JeepVisual {
   wsLeft.position.set(0.79, 1.49, 0.58);
   const wsRight = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.09, 0.08), darkMetal);
   wsRight.position.set(-0.79, 1.49, 0.58);
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: "#a8c9d6",
+    transparent: true,
+    opacity: 0.16,
+    roughness: 0.12,
+    metalness: 0.55
+  });
   const glass = new THREE.Mesh(
     new THREE.PlaneGeometry(1.5, 1.01),
-    new THREE.MeshStandardMaterial({
-      color: "#a8c9d6",
-      transparent: true,
-      opacity: 0.16,
-      roughness: 0.12,
-      metalness: 0.55
-    })
+    glassMat
   );
   glass.position.set(0, 1.49, 0.58);
   chassis.add(wsFrame, wsLeft, wsRight, glass);
@@ -203,9 +205,10 @@ export function buildJeepVisual(): JeepVisual {
   const mirrorStem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12), darkMetal);
   mirrorStem.position.y = 0.06;
   const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.09, 0.03), darkMetal);
+  const mirrorGlassMat = new THREE.MeshStandardMaterial({ color: "#d4e3ea", metalness: 0.92, roughness: 0.06 });
   const mirrorGlass = new THREE.Mesh(
     new THREE.PlaneGeometry(0.21, 0.068),
-    new THREE.MeshStandardMaterial({ color: "#d4e3ea", metalness: 0.92, roughness: 0.06 })
+    mirrorGlassMat
   );
   mirrorGlass.position.z = -0.016;
   mirrorGlass.rotation.y = Math.PI;
@@ -344,8 +347,17 @@ export function buildJeepVisual(): JeepVisual {
     mapLamp,
     dryCase,
     b2Case,
-    brakeLights
+    brakeLights,
+    reflectiveMaterials: [redPaint, chrome, glassMat, mirrorGlassMat]
   };
+}
+
+export function applyJeepEnvMap(vis: JeepVisual, envMap: THREE.Texture | null): void {
+  for (const mat of vis.reflectiveMaterials) {
+    mat.envMap = envMap;
+    mat.envMapIntensity = mat.metalness > 0.7 ? 1.1 : 0.75;
+    mat.needsUpdate = true;
+  }
 }
 
 export function updateJeepVisual(vis: JeepVisual, jeep: JeepState): void {

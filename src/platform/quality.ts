@@ -37,11 +37,11 @@ export class AdaptiveQualityManager {
 
     const avg = this.samples.reduce((a, b) => a + b, 0) / this.samples.length;
 
-    // Step down if persistently above 34 ms (< ~29 fps)
+    // Step down promptly if persistently above 34 ms (< ~29 fps)
     if (avg > 34 && this.tier !== "low") {
       this.tier = this.tier === "high" ? "medium" : "low";
-      this.renderScale = this.tier === "medium" ? 0.85 : 0.72;
-      this.cooldownFrames = 140;
+      this.renderScale = this.tier === "medium" ? 0.82 : 0.68;
+      this.cooldownFrames = 120;
       return { tier: this.tier, renderScale: this.renderScale, avgFrameMs: avg };
     }
 
