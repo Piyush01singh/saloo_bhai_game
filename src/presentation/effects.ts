@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { QualityTier } from "../contracts";
-import { canvas2d, canvasTexture, radialTexture, seededRandom } from "./gfx/common";
+import { canvas2d, canvasTexture, seededRandom } from "./gfx/common";
 import { worldUniforms } from "./gfx/surfaces";
 
 const RAIN_COUNT = 2600;
@@ -81,6 +81,26 @@ interface Puff {
   color: [number, number, number];
 }
 
+/** A ragged cloud made of many small soft dots, transparent well before the quad's edge. */
+function puffTexture(): THREE.Texture {
+  if (typeof document === "undefined") return new THREE.Texture();
+  const size = 128;
+  const [canvas, g] = canvas2d(size, size);
+  for (let i = 0; i < 46; i++) {
+    const a = i * 2.4;
+    const out = Math.sqrt(i / 46) * size * 0.33;
+    const x = size / 2 + Math.cos(a) * out;
+    const y = size / 2 + Math.sin(a) * out;
+    const radius = size * (0.05 + 0.11 * Math.abs(Math.sin(i * 12.9898)));
+    const dot = g.createRadialGradient(x, y, 0, x, y, radius);
+    dot.addColorStop(0, "rgba(255,255,255,0.42)");
+    dot.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = dot;
+    g.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+  return canvasTexture(canvas);
+}
+
 /** One instanced draw of soft camera-facing puffs: tyre spray, smoke, dust and steam. */
 class PuffPool {
   readonly mesh: THREE.Mesh;
@@ -106,7 +126,7 @@ class PuffPool {
     }));
     const mat = new THREE.ShaderMaterial({
       uniforms: {
-        uMap: { value: radialTexture([[0, "rgba(255,255,255,0.9)"], [0.4, "rgba(255,255,255,0.45)"], [1, "rgba(255,255,255,0)"]], 64) },
+        uMap: { value: puffTexture() },
         uLightField: worldUniforms.uLightField,
         uLightRect: worldUniforms.uLightRect,
         uLightGain: worldUniforms.uLightGain
@@ -120,10 +140,13 @@ class PuffPool {
         varying vec2 vUv;
         varying vec4 vColor;
         void main() {
-          vUv = uv;
+          // Mirrored copies of one ragged puff, so neighbours do not look stamped.
+          vUv = vec2((gl_InstanceID & 1) == 0 ? uv.x : 1.0 - uv.x, (gl_InstanceID & 2) == 0 ? uv.y : 1.0 - uv.y);
           vec3 lamp = texture2D(uLightField, (iPos.xz - uLightRect.xy) * uLightRect.zw).rgb * uLightGain;
           vColor = vec4(iCol.rgb * (vec3(0.16, 0.19, 0.25) + lamp * 0.55), iCol.a);
           vec4 mv = viewMatrix * vec4(iPos.xyz, 1.0);
+          // A puff right in front of the lens would read as a white disc.
+          vColor.a *= smoothstep(1.6, 5.5, -mv.z);
           mv.xy += position.xy * iPos.w;
           gl_Position = projectionMatrix * mv;
         }`,
@@ -332,7 +355,7 @@ export interface JeepFxState {
 export class EffectsSystem {
   readonly group = new THREE.Group();
   private rain = createRain();
-  private puffs = new PuffPool(220);
+  private puffs = new PuffPool(260);
   private sparks = new SparkPool();
   private skids = new SkidMarks();
   private sprayAccum = 0;
@@ -392,7 +415,7 @@ export class EffectsSystem {
           const [x, z] = rear(Math.random() < 0.5 ? -0.86 : 0.86);
           const back = -jeep.speed * 0.22;
           this.puffs.emit(x, 0.16, z, fx * back + (Math.random() - 0.5) * 0.8, 0.7 + speed * 0.05, fz * back + (Math.random() - 0.5) * 0.8, {
-            max: 0.35 + Math.random() * 0.25, size: 0.2, grow: 0.95, alpha: 0.3 * Math.min(1, speed / 12), gravity: 2.6, color: [1.35, 1.55, 1.75]
+            max: 0.35 + Math.random() * 0.25, size: 0.14, grow: 0.62, alpha: 0.24 * Math.min(1, speed / 14), gravity: 3.4, color: [1.05, 1.2, 1.35]
           });
         }
       }
@@ -405,12 +428,12 @@ export class EffectsSystem {
         const [rx, rz] = rear(-0.87);
         this.skids.add(0, lx, lz, strength * 0.8);
         this.skids.add(1, rx, rz, strength * 0.8);
-        this.smokeAccum += dt * 34 * strength * this.quality;
+        this.smokeAccum += dt * 70 * strength * this.quality;
         while (this.smokeAccum >= 1) {
           this.smokeAccum -= 1;
           const left = Math.random() < 0.5;
           this.puffs.emit(left ? lx : rx, 0.22, left ? lz : rz, (Math.random() - 0.5) * 0.9, 0.5 + Math.random() * 0.7, (Math.random() - 0.5) * 0.9, {
-            max: 0.8 + Math.random() * 0.6, size: 0.35, grow: 1.9, alpha: 0.34 * strength, color: [2.2, 2.2, 2.3]
+            max: 0.8 + Math.random() * 0.6, size: 0.55, grow: 2.6, alpha: 0.2 * strength, color: [1.7, 1.7, 1.8]
           });
         }
       } else this.skids.lift();

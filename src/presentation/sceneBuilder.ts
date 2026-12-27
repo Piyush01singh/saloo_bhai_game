@@ -280,12 +280,15 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     tex.colorSpace = THREE.SRGBColorSpace;
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(4.4, 1.35),
-      new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, color: new THREE.Color(0.7, 0.7, 0.7) })
+      new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(0.7, 0.7, 0.7) })
     );
     mesh.position.set(x, 4.6, z);
     mesh.rotation.y = yaw;
     root.add(mesh);
     boardPost.box(x, 2.4, z, 0.14, 4.8, 0.14, rgb("#4a505a"));
+    // Bare metal back, so the writing is not seen mirrored from behind.
+    const alongX = Math.abs(Math.cos(yaw)) > 0.5;
+    boardPost.box(x - Math.sin(yaw) * 0.04, 4.6, z - Math.cos(yaw) * 0.04, alongX ? 4.4 : 0.05, 1.35, alongX ? 0.05 : 4.4, rgb("#5a6068"));
   };
   board(67.9, 20.3, -Math.PI / 2, ["← MARINE / BRIDGE", "↑ ART DECO · FOREST →"]);
   board(68.2, -51, 0, ["↑ BRIDGE & DEER TRAIL", "← SADAR BAZAAR"]);
