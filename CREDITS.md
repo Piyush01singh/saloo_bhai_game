@@ -52,3 +52,14 @@ If a primary file fails to load, the game tries locally stored, textured, rigged
 
 ## Voices
 All character voices are synthetic. They were generated locally with the stock Hindi voices of [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache License 2.0) through [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (MIT), then pitch-shifted and filtered with FFmpeg. No real person's voice was recorded, cloned or imitated. The lines are original and are spoken by fictional characters. Rebuild with `tools/build-voices.py`; check with `tools/check-voices.py`.
+
+## Sound effects
+Trimmed, looped, resampled to 32 kHz mono and compressed for this game. Files are in `public/audio/sfx/`.
+
+| Files | Source | Author | Licence |
+| --- | --- | --- | --- |
+| `engine`, `start`, `horn`, `door` | [Car sound effects pack](https://opengameart.org/content/car-sound-effects-pack-low-quality) | GGBotNet | CC0 |
+| `crash_*`, `glass`, `wood_*`, `tin` | [75 CC0 breaking / falling / hit SFX](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx) | rubberduck | CC0 |
+| `siren` | [Sirens and alarm noise](https://opengameart.org/content/sirens-and-alarm-noise) | aquinn | CC0 |
+| `rain` | [Amb rain loop 1](https://opengameart.org/content/amb-rain-loop-1) | Kresiek The Furry | CC0 |
+| `skid` | [Car tire squeal skid loop](https://opengameart.org/content/car-tire-squeal-skid-loop), from a CC0 recording by audible-edge | qubodup | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
