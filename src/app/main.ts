@@ -8,7 +8,7 @@ import { createRouteMap } from "../presentation/routeMap";
 import { ChaseDialogue } from "../presentation/chaseDialogue";
 import { renderPauseMenu } from "./pauseMenu";
 import { closeResultCard, renderResultCard } from "./resultCard";
-import { renderTitle } from "../presentation/title";
+import { renderTitle, updateTitle } from "../presentation/title";
 
 function bootstrap(): void {
   const root = document.getElementById("app")!;
@@ -302,6 +302,7 @@ function bootstrap(): void {
         renderOverlay(app, meta, snap, currentScene, activeMg, modalRoot);
         if (snap.paused && !meta.inTitle) dialogue.bind(modalRoot);
       }
+      if (meta.inTitle) updateTitle(modalRoot, meta);
     }
   });
 
@@ -351,6 +352,8 @@ function bootstrap(): void {
   });
 
   app.startLoop();
+  // The menu is on screen before physics and characters are fetched.
+  requestAnimationFrame(() => setTimeout(() => app.warmUp(), 0));
 }
 
 function renderOverlay(
