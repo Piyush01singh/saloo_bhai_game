@@ -222,8 +222,46 @@ describe("Chase dialogue playback", () => {
       );
       expect(line2?.scenario).toBe("police_arrival");
       expect(clips[0].play).toHaveBeenCalledTimes(2);
+
+      // One clip replaces the whole exchange, so the scripted reply must not start it again.
+      for (let t = 18; t < 27; t += 0.1) {
+        d.update(makeSnap({ activeTimeSec: t, pursuit: { ...basePursuit, startTick: 999 } as PursuitState }), false, 0.6);
+      }
+      expect(clips[0].play).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("speaks again after a retry although game time starts over", () => {
+    vi.useFakeTimers();
+    try {
+      const d = new ChaseDialogue();
+      const said: string[] = [];
+      const play = (from: number, to: number, startTick: number) => {
+        for (let t = from; t < to; t += 0.1) {
+          d.update(makeSnap({ activeTimeSec: t, pursuit: { ...basePursuit, startTick } as PursuitState }), false, 0.6);
+          vi.advanceTimersByTime(100);
+          if (d.lastCue && said.at(-1) !== `${d.lastCue.scenario}`) said.push(d.lastCue.scenario);
+        }
+      };
+      d.say("run_start");
+      play(0, 12, 5);
+      d.say("busted");
+      expect(d.lastCue?.scenario).toBe("busted");
+      said.length = 0;
+      d.say("run_start");
+      expect(d.lastCue?.scenario).toBe("run_start");
+      play(0, 12, 900);
+      expect(said.slice(0, 2)).toEqual(["run_start", "police_arrival"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("announces a new wave instead of repeating the arrival line", () => {
+    const director = new VoiceDirector(() => 2);
+    director.request("wave_up", 0);
+    expect(director.advance(makeSnap({ activeTimeSec: 0 }))?.scenario).toBe("wave_up");
   });
 });

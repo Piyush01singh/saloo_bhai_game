@@ -41,6 +41,10 @@ export class VoicePlayer {
     if (!data) return false;
     // decodeAudioData detaches its input, so decode a copy.
     const buffer = await ctx.decodeAudioData(data.slice(0)).catch(() => null);
+    // The very first line comes with the click that starts sound, before the context is running.
+    while (buffer && token === this.token && ctx.state !== "running" && performance.now() - asked < maxDelayMs) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
     if (!buffer || token !== this.token || ctx.state !== "running" || performance.now() - asked > maxDelayMs) return false;
     const source = ctx.createBufferSource();
     const gain = ctx.createGain();

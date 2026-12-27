@@ -37,7 +37,7 @@ export const CUE_RULES: Record<ScenarioId, { priority: number; cooldown: number;
   police_arrival: { priority: 75, cooldown: 12, stale: 3 },
   studio_rival: { priority: 75, cooldown: 60, stale: 6 },
   police_wrecked: { priority: 70, cooldown: 8, stale: 2 },
-  wave_up: { priority: 66, cooldown: 10, stale: 3 },
+  wave_up: { priority: 78, cooldown: 10, stale: 3 },
   big_crash: { priority: 65, cooldown: 9, stale: 0.8 },
   spotted_again: { priority: 62, cooldown: 12, stale: 1.5 },
   low_health: { priority: 60, cooldown: 30, stale: 3 },
@@ -221,6 +221,21 @@ export class VoiceDirector {
     this.reply = reply ? { scenario, line: reply, eventAtSec, atSec: until + 0.18 } : null;
     this.quietUntil = until + CHATTER_GAP_SEC;
     return { scenario, line, eventAtSec, playAtSec: now };
+  }
+
+  /** Says a cue now, whatever is being said. */
+  force(scenario: ScenarioId, now: number): VoiceCue {
+    this.waiting.delete(scenario);
+    this.lastAt.set(scenario, now);
+    const lines = this.pick(scenario);
+    return this.start(scenario, lines[0], lines[1], now, now);
+  }
+
+  /** One clip stands in for the whole exchange: keep the floor until it ends and drop the reply. */
+  holdFloor(untilSec: number): void {
+    if (this.current) this.current.until = untilSec;
+    this.reply = null;
+    this.quietUntil = untilSec + CHATTER_GAP_SEC;
   }
 
   /** True while a line or its pending reply holds the floor. */

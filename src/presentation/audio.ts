@@ -226,13 +226,15 @@ export class ProceduralAudio implements AudioPort {
     return true;
   }
 
-  setPaused(paused: boolean): void {
+  /** With keepVoices the world fades out but speech can still be heard, for lines over a result card. */
+  setPaused(paused: boolean, keepVoices = false): void {
     this.paused = paused;
     if (!this.ctx || !this.masterGain) return;
     const ctx = this.ctx;
-    if (paused || !this.masterLevel) this.masterGain.gain.setValueAtTime(0, ctx.currentTime);
+    if (paused && keepVoices) this.masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.18);
+    else if (paused || !this.masterLevel) this.masterGain.gain.setValueAtTime(0, ctx.currentTime);
     else this.masterGain.gain.setTargetAtTime(this.masterLevel, ctx.currentTime, 0.03);
-    if (paused) {
+    if (paused && !keepVoices) {
       void ctx.suspend().catch(() => undefined);
     } else {
       // Also queue resume if suspend() is still pending during a fast toggle.

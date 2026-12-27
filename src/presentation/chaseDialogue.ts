@@ -139,6 +139,8 @@ export class ChaseDialogue {
       this.slots.set(sc.id, { enabled: true, clip: null, sourceLabel: "none" });
     }
     void this.hydrateSlots();
+    // The run opens with a line the moment PLAY is pressed, so its clips are fetched on the menu.
+    VoicePlayer.preload(VOICE_SCRIPT.run_start.flat().map((l) => l.id));
   }
 
   private async hydrateSlots(): Promise<void> {
@@ -331,17 +333,21 @@ export class ChaseDialogue {
     return this.slots.get(id)?.sourceLabel ?? "none";
   }
 
-  /** Speaks a cue at once, also over a result card while the game is paused. */
+  /** Cues the app raises itself. Run start and results speak at once, the latter while the game is paused. */
   say(scenario: string): void {
     const exchanges = VOICE_SCRIPT[scenario as ScenarioId];
     if (!exchanges) return;
+    if (scenario === "wave_up") { this.director.request(scenario, this.lastTimeSec); return; }
     this.stop();
-    // One wall-clock director per call, because game time stands still behind a result card.
-    this.director.request(scenario as ScenarioId, this.lastTimeSec);
-    const first = this.director.next(this.lastTimeSec);
-    if (!first) return;
+    if (scenario === "run_start") {
+      // Game time restarts with the run, so cooldowns from the last run would silence this one.
+      this.director.reset();
+      this.lastTimeSec = 0;
+    }
+    // Replies are timed by the wall clock, because game time stands still behind a result card.
+    const first = this.director.force(scenario as ScenarioId, this.lastTimeSec);
     const speakThenReply = (cue: VoiceCue): void => {
-      this.speak(cue);
+      this.speak(cue, 1500);
       this.saying = true;
       const seconds = this.until - cue.playAtSec;
       this.sayTimer = setTimeout(() => {
@@ -353,7 +359,7 @@ export class ChaseDialogue {
     speakThenReply(first);
   }
 
-  private speak(cue: VoiceCue): void {
+  private speak(cue: VoiceCue, maxDelayMs = 700): void {
     const { scenario, line } = cue;
     if (this.activeClip) { this.activeClip.pause(); this.activeClip = null; }
     this.player.stop();
@@ -376,6 +382,8 @@ export class ChaseDialogue {
       this.playing = true;
       record.audible = true;
       record.clip = `local:${scenario}`;
+      if (Number.isFinite(clip.duration)) this.until = cue.playAtSec + Math.min(clip.duration, MAX_CLIP_SEC) + 0.35;
+      this.director.holdFloor(this.until);
       void clip.play().catch(() => {
         record.audible = false;
         if (this.activeClip === clip && this.playing) {
@@ -386,7 +394,7 @@ export class ChaseDialogue {
       return;
     }
     if (slot && !slot.enabled) { record.audible = false; return; }
-    void this.player.play(line.id, this.volume).then((ok) => { record.audible = ok; });
+    void this.player.play(line.id, this.volume, maxDelayMs).then((ok) => { record.audible = ok; });
   }
 
   update(s: SimulationSnapshot, reset: boolean, volume: number): DialogueLine | null {

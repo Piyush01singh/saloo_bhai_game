@@ -267,3 +267,49 @@ it("ignores menu frames and respects manual quality after gameplay stalls", () =
   for (let i = 0; i < 40; i++) frame(time += 140);
   expect(app.qualityManager.currentTier).toBe("high");
 });
+
+it("ends a Quick Chase arrest with a result and retries into a fresh run, without a silent restore", () => {
+  app.startQuickChase();
+  const arrest = () => {
+    const police = app.state.pursuit.units.find((u) => u.kind === "jeep")!;
+    app.state.pursuit.elapsedSec = 20; // past the opening seconds, when nobody can be arrested
+    app.state.jeep.speed = 0;
+    police.position = { x: app.state.jeep.position.x - 3, y: 0, z: app.state.jeep.position.z };
+    police.arrestProgress = 0.999;
+    for (let i = 0; i < 20 && !app.arcadeResult; i++) frame(time += 18);
+  };
+  app.state.jeep.position = { x: 40, y: 0, z: 26 };
+  app["jeepPhysics"].syncFromSim(app.state);
+  arrest();
+  expect(app.arcadeResult?.outcome).toBe("busted");
+  expect(app.clock.isPaused()).toBe(true);
+  expect(app.state.pursuit.lastResult).toBe("caught");
+  app.togglePause();
+  expect(app.clock.isPaused()).toBe(true);
+
+  app.startQuickChase();
+  expect(app.arcadeResult).toBeNull();
+  expect(app.clock.isPaused()).toBe(false);
+  expect(app.state.pursuit.active).toBe(true);
+  expect(app.arcade.run?.state.score).toBe(0);
+});
+
+it("sends the next wave after an escape and reports a timeout as getting away", () => {
+  app.startQuickChase();
+  app.state.pursuit.unseenSec = 14.999;
+  const police = app.state.pursuit.units.find((u) => u.kind === "jeep")!;
+  police.position = { x: -200, y: 0, z: -200 };
+  police.sightRange = 0;
+  police.isObserver = false;
+  for (let i = 0; i < 3; i++) frame(time += 18);
+  expect(app.arcade.run?.escapes).toBe(1);
+  expect(app.arcadeResult).toBeNull();
+  for (let i = 0; i < 260 && !app.state.pursuit.active; i++) frame(time += 18);
+  expect(app.state.pursuit.active).toBe(true);
+  expect(app.state.pursuit.stars).toBe(2);
+
+  app.state.pursuit.elapsedSec = app.state.pursuit.deadlineSec;
+  for (let i = 0; i < 3 && !app.arcadeResult; i++) frame(time += 18);
+  expect(app.arcadeResult?.outcome).toBe("survived");
+  expect(app.arcadeResult?.escapes).toBe(1);
+});
