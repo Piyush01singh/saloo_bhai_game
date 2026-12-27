@@ -13,15 +13,19 @@ const opt = (name, fallback) => {
 const url = opt("url", "http://localhost:5199");
 const out = opt("out", "playtest-out");
 const mobile = args.includes("--mobile");
-const name = args[0] ?? "chase";
+const name = args[0] ?? "drive";
 
 // Steps: ["click", selector] ["wait", ms] ["down", key] ["up", key] ["press", key] ["shot", name] ["eval", js] ["fps", ms]
 const BUILT_IN = {
   home: [["wait", 3000], ["shot", "home"], ["fps", 3000]],
-  chase: [
-    ["wait", 2500], ["shot", "home"], ["click", "#quickChaseBtn"], ["down", "KeyW"],
-    ["wait", 3000], ["shot", "chase-3s"], ["fps", 4000], ["shot", "chase-7s"],
-    ["down", "KeyD"], ["wait", 700], ["up", "KeyD"], ["wait", 2500], ["shot", "chase-10s"], ["up", "KeyW"]
+  // Drive off peacefully, then run someone over and see the police arrive.
+  drive: [
+    ["wait", 6000], ["shot", "home"], ["click", "#play"], ["down", "KeyW"], ["wait", 4000], ["shot", "driving"],
+    ["eval", "({ calm: !__REEL_RUN_APP__.state.pursuit.active, score: __REEL_RUN_APP__.run.state.score, coins: __REEL_RUN_APP__.run.state.coins })"],
+    ["eval", "(() => { const s = __REEL_RUN_APP__.state, j = s.jeep, w = s.actors.find((a) => a.id.startsWith('walker.')); w.position = { x: j.position.x + Math.sin(j.yaw) * 5, y: 0, z: j.position.z + Math.cos(j.yaw) * 5 }; })()"],
+    ["wait", 2500], ["shot", "crime"], ["up", "KeyW"],
+    ["eval", "({ chased: __REEL_RUN_APP__.state.pursuit.active, stars: __REEL_RUN_APP__.state.pursuit.stars })"],
+    ["press", "Escape"], ["wait", 500], ["shot", "paused"]
   ]
 };
 const steps = existsSync(name) ? JSON.parse(readFileSync(name, "utf8")) : BUILT_IN[name];
@@ -31,14 +35,14 @@ mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
-  // Scripted Chrome renders in software here: use it for behaviour, cues and screenshots, never for FPS claims.
+  // Scripted Chrome renders in software here: use it for behaviour and screenshots, never for FPS claims.
   ignoreDefaultArgs: ["--enable-unsafe-swiftshader"],
   args: ["--use-angle=d3d11", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required", "--mute-audio"]
 });
 const page = await browser.newPage(mobile
   ? { viewport: { width: Number(opt("width", 844)), height: Number(opt("height", 390)) }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }
   : { viewport: { width: Number(opt("width", 960)), height: Number(opt("height", 540)) } });
-const report = { url, name, errors: [], cues: [], evals: [], fps: [], failedRequests: [] };
+const report = { url, name, errors: [], evals: [], fps: [], failedRequests: [] };
 page.on("console", (m) => { if (m.type() === "error") report.errors.push(m.text()); });
 page.on("pageerror", (e) => report.errors.push(String(e)));
 page.on("response", (r) => { if (r.status() >= 400) report.failedRequests.push(`${r.status()} ${r.url()}`); });
@@ -46,19 +50,12 @@ page.on("response", (r) => { if (r.status() >= 400) report.failedRequests.push(`
 const t0 = Date.now();
 await page.goto(url, { waitUntil: "load" });
 report.loadMs = Date.now() - t0;
-// Record every distinct voice cue with its time so tests can check that lines match events.
-await page.evaluate(() => {
-  window.__CUES__ = [];
-  let last = "";
-  setInterval(() => {
-    const cue = window.__REEL_RUN_LAST_CUE__;
-    const key = cue ? `${cue.seq ?? ""}|${cue.scenario}|${cue.hi}` : "";
-    if (cue && key !== last) window.__CUES__.push({ atMs: Math.round(performance.now()), ...cue });
-    last = key;
-  }, 50);
-});
 for (const [op, a] of steps) {
-  if (op === "click") await page.locator(a).first().click({ timeout: 15000 });
+  if (op === "click") {
+    // A plain mouse click: Playwright's own click waits for the pulsing PLAY button to stand still.
+    const box = await page.locator(a).first().boundingBox({ timeout: 15000 });
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
   else if (op === "wait") await page.waitForTimeout(a);
   else if (op === "down") await page.keyboard.down(a);
   else if (op === "up") await page.keyboard.up(a);
@@ -81,10 +78,9 @@ for (const [op, a] of steps) {
     }), a));
   } else throw new Error(`Unknown step ${op}`);
 }
-report.cues = await page.evaluate(() => window.__CUES__);
 report.stats = await page.evaluate(() => window.__REEL_RUN_STATS__ ?? null);
 report.prof = await page.evaluate(() => window.__REEL_RUN_PROF__ ?? null);
-report.speed = await page.evaluate(() => document.getElementById("speedNum")?.textContent ?? null);
+report.speed = await page.evaluate(() => document.getElementById("speed")?.textContent ?? null);
 report.gpu = await page.evaluate(() => {
   const gl = document.createElement("canvas").getContext("webgl2");
   const e = gl?.getExtension("WEBGL_debug_renderer_info");

@@ -26,6 +26,7 @@ export class InputController {
   private pending = {
     interact: false,
     cameraCycle: false,
+    horn: false,
     pause: false,
     lookDeltaX: 0,
     lookDeltaY: 0
@@ -131,6 +132,7 @@ export class InputController {
       this.pending.interact = true;
     }
     if (code === "KeyC") this.pending.cameraCycle = true;
+    if (code === "KeyH") this.pending.horn = true;
     if (code === "Escape") this.pending.pause = true;
   }
 
@@ -193,11 +195,13 @@ export class InputController {
 
     inp.interactPressed = this.pending.interact;
     inp.cameraCyclePressed = this.pending.cameraCycle;
+    inp.hornPressed = this.pending.horn;
     inp.lookDeltaX = this.pending.lookDeltaX;
     inp.lookDeltaY = this.pending.lookDeltaY;
 
     this.pending.interact = false;
     this.pending.cameraCycle = false;
+    this.pending.horn = false;
     this.pending.pause = false;
     this.pending.lookDeltaX = 0;
     this.pending.lookDeltaY = 0;

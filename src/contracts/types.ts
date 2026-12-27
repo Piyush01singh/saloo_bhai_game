@@ -292,6 +292,7 @@ export interface InputState {
   jog: boolean;
   interactPressed: boolean;
   cameraCyclePressed: boolean;
+  hornPressed: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
   nitro?: number; // 0..1

@@ -194,9 +194,9 @@ kbd {
 .touch #hints { bottom: 190px; }
 
 @media (max-width: 560px) {
-  /* Narrow phones: pause and score share the top row, so the chase banner drops below it. */
-  .chase { top: 64px; min-width: 150px; padding-inline: 12px; }
-  .chase b { font-size: 1.1rem; }
+  /* Narrow phones: map and gauges fill the top corners, so the chase banner sits below them. */
+  .chase { top: 166px; }
+  #popups { top: 32%; }
   .score-line em { font-size: 1.15rem; }
   .chip { padding: 0 11px 0 9px; font-size: 1.05rem; }
   .segments button { padding: 0 8px; }

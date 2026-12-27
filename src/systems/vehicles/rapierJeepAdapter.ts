@@ -44,7 +44,7 @@ const MIN_IMPULSE_SOLID = 2500;
 const MIN_IMPULSE_PROP = 6;
 const HEAL_PER_SEC = 0.025;
 /** Share of the jeep's health one full-force hit takes. */
-const HIT_DAMAGE = { building: 0.14, traffic: 0.14, police: 0.12, gang: 0.2, prop: 0 };
+const HIT_DAMAGE = { building: 0.14, traffic: 0.14, police: 0.12, gang: 0.15, prop: 0 };
 
 export class RapierJeepAdapter implements JeepPhysicsAdapter {
   private rapier: RapierModule | null = null;

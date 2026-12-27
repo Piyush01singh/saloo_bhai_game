@@ -10,16 +10,19 @@ import { findRoadRoute } from "../world/roadGraph";
 import { corridorClear, findPoliceSpawn, type PolicePlan } from "./policeDriver";
 
 /** The studio gate and the stretch of road in front of it. */
-export const STUDIO_ZONE = { minX: 118, maxX: 166, minZ: 4, maxZ: 48 };
+export const STUDIO_ZONE = { minX: 122, maxX: 180, minZ: -2, maxZ: 60 };
 export const GANG_LOST_DIST_M = 62;
 export const GANG_LOST_SEC = 5;
 /** They give up after this long even if the player never shakes them. */
-export const GANG_LIMIT_SEC = 90;
+export const GANG_LIMIT_SEC = 60;
 export const GANG_COOLDOWN_SEC = 40;
 const GRAB_RANGE_M = 5.5;
 const GRAB_HOLD_SEC = 3;
 const GRACE_SEC = 5;
-const CRUISE = 23;
+/** Slower than a jeep flat out (about 24 m/s in the rain), quicker than a hesitant one. */
+const CRUISE = 20;
+/** Nose to the gate inside the studio lot, so they burst out through it. */
+const GATE_SPOTS: readonly Vec3[] = [{ x: 164.5, y: 0, z: 41 }, { x: 169.5, y: 0, z: 46 }];
 
 export function inStudioZone(p: Vec3): boolean {
   return p.x >= STUDIO_ZONE.minX && p.x <= STUDIO_ZONE.maxX && p.z >= STUDIO_ZONE.minZ && p.z <= STUDIO_ZONE.maxZ;
@@ -32,15 +35,16 @@ function startGang(state: SimCoreState, tick: number, playerPos: Vec3, colliders
   g.lostSec = 0;
   g.units = [];
   const taken = state.pursuit.units.map((u) => u.position);
-  for (const id of ["gang.boss", "gang.crew"]) {
-    const position = findPoliceSpawn(playerPos, taken, colliders, id === "gang.boss" ? 20 : 30);
+  for (const [i, id] of ["gang.boss", "gang.crew"].entries()) {
+    const gate = GATE_SPOTS[i];
+    const position = distXZ(gate, playerPos) > 14 ? { ...gate } : findPoliceSpawn(playerPos, taken, colliders, 20);
     taken.push(position);
     g.units.push({
       id,
       service: "gang",
       kind: "jeep",
       position,
-      yaw: Math.atan2(playerPos.x - position.x, playerPos.z - position.z),
+      yaw: Math.atan2(150 - position.x, 26 - position.z),
       speed: 8,
       isObserver: false,
       sightRange: 0,
@@ -98,7 +102,7 @@ export function planGangMove(
     }
   }
 
-  let speed = dist > 35 ? CRUISE + 4 : CRUISE;
+  let speed = dist > 35 ? CRUISE + 2 : CRUISE;
   if (corner > 0.5) speed = Math.min(speed, Math.sqrt(64 + 16 * Math.max(0, distXZ(unit.position, aim) - 3)));
   if (state.playerOnFoot && direct) {
     // They stop and get out rather than run a walking man over.

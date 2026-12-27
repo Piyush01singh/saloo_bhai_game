@@ -20,10 +20,10 @@ export function createCoins(): CoinState[] {
     const uz = dz / length;
     for (let s = 6; s + TRAIL * SPACING_M < length - 3; s += TRAIL * SPACING_M + GAP_M) {
       flip = -flip;
-      // The very first trail lies dead ahead of the starting jeep, so nobody has to be told what to do.
-      const side = r.id === "r.return_naaz" ? 0 : flip * r.width * 0.22;
       for (let i = 0; i < TRAIL; i++) {
         const d = s + i * SPACING_M;
+        // The first trail winds across the road ahead of the starting jeep and teaches steering without a word.
+        const side = r.id === "r.return_naaz" ? Math.sin(i * 0.9) * 2.4 : flip * r.width * 0.22;
         coins.push({ x: r.a.x + ux * d + uz * side, z: r.a.z + uz * d - ux * side, awaySec: 0 });
       }
     }

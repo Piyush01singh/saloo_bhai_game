@@ -263,6 +263,7 @@ export class GameApp {
     if (inp.cameraCyclePressed) this.cycleCamera();
     if (inp.lookDeltaX || inp.lookDeltaY) this.renderer.addOrbitDelta(inp.lookDeltaX, inp.lookDeltaY);
     if (inp.interactPressed) this.useDoor();
+    if (inp.hornPressed && !this.state.playerOnFoot) this.audio.playHorn(true);
     if (this.touchMode && inp.brake > 0 && Math.abs(inp.steer) > 0.55 && this.state.jeep.speed > TOUCH_DRIFT_SPEED) {
       inp.handbrake = 1;
       inp.brake = 0;

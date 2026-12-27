@@ -37,6 +37,8 @@ type Body = import("@dimforge/rapier3d-compat").RigidBody;
 type EventQueue = import("@dimforge/rapier3d-compat").EventQueue;
 
 const POLICE_MASS = 1500;
+/** Moti Seth pays for armoured cars. */
+const GANG_TOUGHNESS = 2.5;
 const WRECK_DAMAGE = 45000;
 /** No single blow can write off a police car. */
 const MAX_DAMAGE_PER_STEP = 18000;
@@ -594,7 +596,7 @@ export class StreetWorld {
       unit.rotation = { x: r.x, y: r.y, z: r.z, w: r.w };
       if (!unit.wrecked) {
         rig.flippedSec = rotate(r, { x: 0, y: 1, z: 0 }).y < 0.4 ? rig.flippedSec + dt : 0;
-        if (rig.damage >= WRECK_DAMAGE || rig.flippedSec > 2.5) this.wreckPolice(state, unit);
+        if (rig.damage >= WRECK_DAMAGE * (unit.service === "gang" ? GANG_TOUGHNESS : 1) || rig.flippedSec > 2.5) this.wreckPolice(state, unit);
       } else {
         rig.wreckedSec += dt;
         if (rig.wreckedSec > WRECK_CLEAR_SEC) {

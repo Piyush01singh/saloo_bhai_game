@@ -1,8 +1,8 @@
 # Asset Credits & Licenses
 
-## Title screen photograph
+## Credits panel photograph
 
-[Salman Khan at the launch of Bigg Boss 6](https://commons.wikimedia.org/wiki/File:Salman_Khan.jpg) by Bollywood Hungama, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The original JPEG is stored at `public/salman-khan.jpg` and displayed with a fan tribute caption. The photo appears only on the menu. No endorsement or affiliation is implied.
+[Salman Khan at the launch of Bigg Boss 6](https://commons.wikimedia.org/wiki/File:Salman_Khan.jpg) by Bollywood Hungama, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The original JPEG is stored at `public/salman-khan.jpg` and displayed with a fan tribute caption. The photo appears only in the Credits panel. No endorsement or affiliation is implied.
 
 ## Surface textures
 
@@ -66,8 +66,8 @@ If a primary file fails to load, the game tries locally stored, textured, rigged
 - Added procedural bone overrides for seated driving (hands gripping steering wheel, knees bent), relaxed passenger poses, head gaze into turns, and the signature mirror-reach / two-taps gesture sequence.
 - Kept custom procedural fallback rigs for offline loading errors, headless unit tests, and grounded sleeping figures / protected children on mats & razai quilts.
 
-## Voices
-All character voices are synthetic. They were generated locally with the stock Hindi voices of [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache License 2.0) through [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (MIT), then pitch-shifted and filtered with FFmpeg. No real person's voice was recorded, cloned or imitated. The lines are original and are spoken by fictional characters. Rebuild with `tools/build-voices.py`; check with `tools/check-voices.py`.
+## Lettering
+[Baloo 2](https://github.com/EkType/Baloo2) by Ek Type, [SIL Open Font License 1.1](https://openfontlicense.org), bundled through [@fontsource/baloo-2](https://fontsource.org/fonts/baloo-2).
 
 ## Sound effects
 Trimmed, looped, resampled to 32 kHz mono and compressed for this game. Files are in `public/audio/sfx/`.

@@ -14,6 +14,7 @@ import { MENU_SPOT, MenuStage } from "./gfx/menu";
 import { VehicleFxPool } from "./gfx/vehicleKit";
 import { PostPipeline } from "./gfx/post";
 import { CoinRenderer } from "./gfx/coins";
+import { buildGangSuvMesh } from "./gfx/gangSuv";
 import { PropRenderer } from "./gfx/props";
 import { GroundReflection } from "./gfx/reflection";
 import { buildSkyEnvironment, createSkyDome, createSkyline, MOON_DIR } from "./gfx/sky";
@@ -185,10 +186,10 @@ export class NoorabadRenderer {
     const renderer = this.renderer;
     if (!renderer || !this.post) return;
     // Vehicles that only appear later share these programs.
-    const sample = buildPursuitUnitMesh({
+    const sample = new THREE.Group().add(buildGangSuvMesh(true), buildPursuitUnitMesh({
       id: "prewarm", service: "police", kind: "jeep", position: { x: 0, y: 0, z: 0 }, yaw: 0, speed: 0, isObserver: false,
       sightRange: 0, sightHalfAngleRad: 0, canSeePlayer: false, arrestProgress: 0, active: true
-    });
+    }));
     this.scene.add(sample);
     // Programs depend on the render target's colour space, so compile against the real one.
     renderer.setRenderTarget(this.post.target);
@@ -509,7 +510,7 @@ export class NoorabadRenderer {
       activeUnitIds.add(u.id);
       let mesh = this.pursuitMeshes.get(u.id);
       if (!mesh) {
-        mesh = buildPursuitUnitMesh(u);
+        mesh = u.service === "gang" ? buildGangSuvMesh(u.id === "gang.boss") : buildPursuitUnitMesh(u);
         this.pursuitMeshes.set(u.id, mesh);
         this.dynamicGroup.add(mesh);
       }
@@ -791,7 +792,9 @@ export class NoorabadRenderer {
     this.updateMenuDriver(timeSec);
     this.menu.update(timeSec);
     this.menu.camera(timeSec, this.desiredPos, this.desiredTarget);
-    this.camera.position.copy(this.desiredPos);
+    // Step back on upright phones until the whole jeep fits across the screen.
+    const back = Math.min(1.9, Math.max(1, 0.95 / this.camera.aspect));
+    this.camera.position.copy(this.desiredPos).sub(this.desiredTarget).multiplyScalar(back).add(this.desiredTarget);
     this.camera.lookAt(this.desiredTarget);
     this.fx.update(dt, this.camera.position, 0.75, null);
     this.lampPool.update(MENU_SPOT.x, MENU_SPOT.z, dt);

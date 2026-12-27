@@ -29,6 +29,7 @@ export function createEmptyInput(): InputState {
     jog: false,
     interactPressed: false,
     cameraCyclePressed: false,
+    hornPressed: false,
     lookDeltaX: 0,
     lookDeltaY: 0
   };

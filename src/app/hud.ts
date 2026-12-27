@@ -144,7 +144,7 @@ export function createHud(root: HTMLElement, app: GameApp) {
     show("chase", p.active || g.active);
     if (!p.active && !g.active) return;
     const hold = Math.max(0, ...[...p.units, ...g.units].map((u) => u.arrestProgress));
-    const hiding = p.active && !p.anyObserverSeesPlayer && p.unseenSec > 0;
+    const hiding = p.active && p.elapsedSec > 5 && !p.anyObserverSeesPlayer && p.unseenSec > 0;
     const leaving = g.active ? g.lostSec / GANG_LOST_SEC : hiding ? p.unseenSec / p.escapeThresholdSec : 0;
     const mood = hold > 0 ? "grab" : leaving > 0 ? "hidden" : "run";
     if (changed("mood", `${mood}${g.active}`)) {

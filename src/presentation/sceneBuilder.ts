@@ -15,16 +15,12 @@ import { NOORABAD_BUILDINGS } from "../systems/world/noorabad";
 
 export interface NoorabadSceneRefs {
   root: THREE.Group;
-  cinemaScreen: THREE.Mesh;
-  naazLetterMeshes: THREE.Mesh[];
   ceilingFan: THREE.Group;
   peacockVane: THREE.Group;
   cullGroups: { group: THREE.Group; centerX: number; centerZ: number; radius: number }[];
   lamps: Lamp[];
   /** Volumes the chase camera must stay out of. */
   solids: AABB[];
-  updateCinemaScreen: (mode: "blank" | "film_tight" | "film_dev_insert" | "credits" | "photos" | "b2_full" | "dark") => void;
-  updateNaazLetters: (litCount: number) => void;
   setTier: (tier: QualityTier) => void;
 }
 
@@ -133,7 +129,6 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   naazSign.position.set(0, 6.2, 6.15);
   naazGroup.add(naazSign);
 
-  const naazLetterMeshes: THREE.Mesh[] = [];
   ["N", "A", "A", "Z"].forEach((ch, idx) => {
     const c = document.createElement("canvas");
     c.width = c.height = 64;
@@ -154,7 +149,6 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     letter.position.set(-2.1 + idx * 1.4, 8.2, 6.15);
     letter.layers.enable(REFLECT_LAYER);
     naazGroup.add(letter);
-    naazLetterMeshes.push(letter);
   });
 
   const cinemaScreen = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 4.9), new THREE.MeshBasicMaterial({ map: createCinemaScreenTexture("blank") }));
@@ -388,11 +382,8 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   root.add(forest.group);
   bakeLightField(lamps, glows);
 
-  let currentScreenMode = "blank";
   return {
     root,
-    cinemaScreen,
-    naazLetterMeshes,
     ceilingFan,
     peacockVane,
     lamps,
@@ -408,20 +399,6 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
       { group: studio.group, centerX: 162, centerZ: 30, radius: 150 },
       { group: ghatGroup, centerX: 90, centerZ: -86, radius: 165 }
     ],
-    updateCinemaScreen(mode) {
-      if (mode === currentScreenMode) return;
-      currentScreenMode = mode;
-      const mat = cinemaScreen.material as THREE.MeshBasicMaterial;
-      mat.map?.dispose();
-      mat.map = createCinemaScreenTexture(mode);
-      mat.needsUpdate = true;
-    },
-    updateNaazLetters(litCount) {
-      naazLetterMeshes.forEach((letter, idx) => {
-        const mat = letter.material as THREE.MeshBasicMaterial;
-        mat.color.setScalar(idx < litCount ? 3 : 0.12);
-      });
-    },
     setTier(tier) {
       forest.setDensity(tier);
       studio.setTier(tier);
