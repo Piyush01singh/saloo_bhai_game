@@ -1,16 +1,6 @@
 export type Lead = "kabir" | "meera" | "raghu";
 
-export type Action =
-  | "scene"
-  | "inspect"
-  | "drive"
-  | "carry"
-  | "operate"
-  | "frame";
-
-export type CameraMode = "chase" | "orbit" | "occupants" | "foot" | "viewfinder";
-
-export type SubtitleLanguage = "hi" | "en" | "both";
+export type CameraMode = "chase" | "orbit" | "foot";
 
 export type QualityTier = "low" | "medium" | "high";
 
@@ -18,31 +8,7 @@ export type SeatId = "driver" | "front_passenger" | "rear_left";
 
 export type WeatherKind = "clear" | "drizzle" | "rain" | "easing";
 
-export type ServiceKind = "police" | "ranger";
-
-export type ItemId =
-  | "reel_six"
-  | "reel_trailer"
-  | "clipping"
-  | "contact_print"
-  | "key_17"
-  | "audio_take_private"
-  | "reel_a2"
-  | "reel_b1"
-  | "reel_b2"
-  | "spanner_ring"
-  | "firearm"
-  | "postcard_clock";
-
-export type ItemOwner =
-  | Lead
-  | "projectionist"
-  | "jeep_case"
-  | "jeep_dash"
-  | "studio_bench"
-  | "garage_table"
-  | "vault_17"
-  | "archive_case";
+export type ServiceKind = "police" | "ranger" | "gang";
 
 export interface Vec3 {
   x: number;
@@ -64,109 +30,17 @@ export interface Transform {
   yaw: number;
 }
 
-export interface Step {
-  readonly id: string;
-  readonly action: Action;
-  readonly preset: string;
-  readonly checkpointAfter?: boolean;
-}
-
-export interface Chapter {
-  readonly id: string;
-  readonly arcId: string;
-  readonly revision: number;
-  readonly title: string;
-  readonly titleHi: string;
-  readonly lead: Lead;
-  readonly party: readonly Lead[];
-  readonly start: string;
-  readonly bundle: string;
-  readonly steps: readonly Step[];
-  readonly unlock?: string;
-  readonly requiresCompleted?: readonly string[];
-}
-
-export interface ActionPreset {
-  readonly id: string;
-  readonly action: Action;
-  readonly label: string;
-  readonly labelHi: string;
-  readonly prompt: string;
-  readonly promptHi: string;
-  readonly zoneCenter?: Vec3;
-  readonly zoneRadius?: number;
-  readonly requireDriver?: Lead;
-  readonly requireParty?: readonly Lead[];
-  readonly requireItems?: readonly ItemId[];
-  readonly requireStopped?: boolean;
-  readonly requireRoute?: "any" | "market" | "forest";
-  readonly grantItems?: readonly { item: ItemId; owner: ItemOwner }[];
-  readonly transferItems?: readonly { item: ItemId; from?: ItemOwner; to: ItemOwner }[];
-  readonly sceneId?: string;
-  readonly minigame?:
-    | "plate_compare"
-    | "six_and_clipping"
-    | "dash_sequence"
-    | "trace_align"
-    | "balcony_frame"
-    | "vault_inspect"
-    | "b2_viewer"
-    | "bonnet_repair"
-    | "projector_mask"
-    | "two_taps_cue"
-    | "postcard_align"
-    | "audio_permission";
-  readonly setFacts?: readonly string[];
-  readonly skippable?: boolean;
-  readonly destinationName?: string;
-  readonly destinationNameHi?: string;
-  readonly targetCell?: string;
-  readonly vehicleTarget?: Transform;
-  readonly playerTarget?: Transform;
-  readonly weatherAfter?: WeatherKind;
-}
-
-export interface SubtitleLine {
-  readonly id: string;
-  readonly speaker: string;
-  readonly speakerHi: string;
-  readonly hi: string;
-  readonly en: string;
-  readonly startSec: number;
-  readonly durationSec: number;
-  readonly privateAudio?: boolean;
-}
-
-export interface SceneDef {
-  readonly id: string;
-  readonly title: string;
-  readonly titleHi: string;
-  readonly lines: readonly SubtitleLine[];
-  readonly durationSec: number;
-  readonly cameraPreset:
-    | "cinema_screen_blank"
-    | "film_match_cut"
-    | "dash_open_closeup"
-    | "balcony_reveal"
-    | "river_confession"
-    | "b2_screening_full"
-    | "naaz_lights_out"
-    | "postcard_share";
-  readonly privateAudioOnly?: boolean;
-}
-
 export type GameEvent =
-  | { type: "ActionDone"; run: number; step: string; attempt: number; route?: "market" | "forest" }
-  | { type: "Injury"; victim: string; kind: "adult" | "deer"; source: "vehicle" | "firearm"; tick: number }
+  /** Someone was run over. This is the crime that brings the police. */
+  | { type: "Injury"; victim: string; kind: "adult" | "deer"; tick: number }
   | { type: "PursuitEnded"; result: "escaped" | "caught" | "timeout"; tick: number }
-  | { type: "ChildProtectionBlocked"; entityId: string; reason: "boundary" | "vehicle" | "firearm" | "aim" }
-  | { type: "ItemTransferred"; item: ItemId; to: ItemOwner }
-  | { type: "ChapterUnlocked"; chapterId: string }
-  | { type: "ChapterFinished"; run: number; chapter: string }
-  | { type: "SceneStarted"; sceneId: string }
-  | { type: "SceneEnded"; sceneId: string; skipped: boolean }
+  | { type: "GangStarted"; tick: number }
+  | { type: "GangEnded"; result: "lost" | "wrecked" | "caught"; tick: number }
+  | { type: "GangWrecked"; unitId: string; tick: number }
+  | { type: "Coin"; tick: number }
+  | { type: "ChildProtectionBlocked"; entityId: string; reason: "boundary" | "vehicle" }
   /** strength 0..1 from the contact impulse, so sound, camera and damage all scale with the real hit. */
-  | { type: "VehicleImpact"; with: "building" | "traffic" | "police" | "prop"; targetId: string; strength: number; position: Vec3; tick: number }
+  | { type: "VehicleImpact"; with: "building" | "traffic" | "police" | "gang" | "prop"; targetId: string; strength: number; position: Vec3; tick: number }
   | { type: "NearMiss"; targetId: string; gapM: number; tick: number }
   | { type: "DriftEnded"; seconds: number; meters: number; tick: number }
   | { type: "PoliceWrecked"; unitId: string; tick: number };
@@ -183,25 +57,25 @@ export interface PropState {
   knocked: boolean;
 }
 
-/** Arcade run shown on the HUD and result card. Owned by src/arcade. */
-export interface ArcadeRunState {
-  score: number;
-  combo: number; // 1..8 multiplier
-  comboTimerSec: number;
-  distanceM: number;
-  nearMisses: number;
-  driftSec: number;
-  propsHit: number;
-  policeWrecked: number;
-  elapsedSec: number;
-  level: number;
-  popups: { id: number; label: string; labelHi: string; points: number }[];
+/** A spinning coin on the road. Taken coins come back after a while. */
+export interface CoinState {
+  x: number;
+  z: number;
+  /** Seconds until it returns; 0 while it can be picked up. */
+  awaySec: number;
 }
 
-export type MissionCommand =
-  | { type: "BeginAction"; run: number; step: Step; attempt: number }
-  | { type: "RestoreSafePoint"; run: number }
-  | { type: "FinishChapter"; run: number; chapter: string };
+/** The score of the current drive, shown on the HUD and result card. Owned by src/arcade. */
+export interface ArcadeRunState {
+  score: number;
+  coins: number;
+  /** 1 in calm traffic; rises with police stars and the gang on your tail. */
+  multiplier: number;
+  distanceM: number;
+  escapes: number;
+  elapsedSec: number;
+  popups: { id: number; label: string; points: number; tone: "good" | "alert" }[];
+}
 
 export type ActorRole =
   | "lead"
@@ -247,6 +121,7 @@ export interface ActorState {
   inVehicle: boolean;
   seat?: SeatId;
   injured: boolean;
+  injuredSec?: number;
   impactVel?: Vec3;
   impactSpin?: number;
   impactTime?: number;
@@ -328,6 +203,7 @@ export interface WildlifeState {
   phase: number;
   crossing: boolean;
   injured: boolean;
+  injuredSec?: number;
   rescueDispatched: boolean;
   impactVel?: Vec3;
   impactSpin?: number;
@@ -373,7 +249,6 @@ export interface PursuitUnitState {
   sightHalfAngleRad: number;
   canSeePlayer: boolean;
   arrestProgress: number; // 0..1
-  cellId: string;
   active: boolean;
   sweepAngle?: number;
   rotation?: Quat;
@@ -396,6 +271,17 @@ export interface PursuitState {
   lastResult: "none" | "escaped" | "caught" | "timeout";
 }
 
+/** The studio don and his men. They always know where you are; the only way out is speed or a wreck. */
+export interface GangState {
+  active: boolean;
+  elapsedSec: number;
+  /** Seconds the player has been out of reach. */
+  lostSec: number;
+  /** Seconds before passing the studio provokes them again. */
+  cooldownSec: number;
+  units: PursuitUnitState[];
+}
+
 export interface InputState {
   moveForward: number; // -1..1 (W/S or stick)
   moveRight: number; // -1..1 (D/A or stick)
@@ -406,56 +292,9 @@ export interface InputState {
   jog: boolean;
   interactPressed: boolean;
   cameraCyclePressed: boolean;
-  pausePressed: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
-  zoomDelta: number;
-  framingHeld: boolean;
-  capturePressed: boolean;
-  firearmTogglePressed: boolean;
-  firearmAimHeld: boolean;
-  firearmFirePressed: boolean;
-  firearmHolsterPressed: boolean;
-  gesturePressed: boolean;
   nitro?: number; // 0..1
-}
-
-export interface StartPreset {
-  readonly id: string;
-  readonly cellId: string;
-  readonly weather: WeatherKind;
-  readonly timeLabel: string;
-  readonly playerOnFoot: boolean;
-  readonly playerTransform: Transform;
-  readonly jeepTransform: Transform;
-  readonly seats: Record<SeatId, Lead | null>;
-  readonly jeepFlags?: Partial<
-    Pick<
-      JeepState,
-      | "headlightsOn"
-      | "mapLampOn"
-      | "dashOpen"
-      | "bonnetOpen"
-      | "earthStrapTight"
-      | "starterReady"
-      | "plateInspected"
-      | "dryCaseHasSix"
-      | "dryCaseHasB2"
-    >
-  >;
-  readonly itemOwners: Partial<Record<ItemId, ItemOwner>>;
-  readonly facts?: readonly string[];
-}
-
-export interface WorldCellDef {
-  readonly id: string;
-  readonly label: string;
-  readonly labelHi: string;
-  readonly center: Vec3;
-  readonly radius: number;
-  readonly neighbors: readonly string[];
-  readonly isInterior?: boolean;
-  readonly isProtected?: boolean;
 }
 
 export interface SimulationSnapshot {
@@ -465,92 +304,26 @@ export interface SimulationSnapshot {
   suspended: boolean;
   weather: WeatherKind;
   rainIntensity: number;
-  timeLabel: string;
-  routeChoice: "none" | "market" | "forest";
-  activeCellId: string;
-  loadedCells: string[];
   playerLead: Lead;
   playerOnFoot: boolean;
   playerTransform: Transform;
   playerVelocity: Vec3;
-  playerCarrying: ItemId | null;
-  firearmEquipped: boolean;
-  firearmAllowed: boolean;
-  firearmBlockedReason: string | null;
-  aimingAtProtected: boolean;
-  aimHitTarget: { id: string; kind: "adult" | "deer" | "none"; position: Vec3 } | null;
   jeep: JeepState;
   actors: ActorState[];
   traffic: TrafficVehicleState[];
   wildlife: WildlifeState[];
   props?: PropState[];
-  arcade?: ArcadeRunState | null;
+  coins?: readonly CoinState[];
+  arcade: ArcadeRunState | null;
   pursuit: PursuitState;
-  itemOwners: Record<ItemId, ItemOwner>;
-  facts: string[];
+  gang: GangState;
   lastEvents: GameEvent[];
   cameraMode: CameraMode;
-  nearestInteractable: { id: string; label: string; labelHi: string; distance: number } | null;
-  naazLettersLit: number; // 0..4 for finale
-  projectorMaskWidth: number; // 0..1 (1 = full width B2)
-  privateAudioUnlocked: boolean;
-  cinemaScreenState: "blank" | "film_tight" | "film_dev_insert" | "credits" | "photos" | "b2_full" | "dark";
-}
-
-export interface SaveDTO {
-  schemaVersion: number;
-  arcId: string;
-  chapterId: string;
-  chapterRevision: number;
-  nextStepId: string;
-  completedChapters: string[];
-  unlockedChapters: string[];
-  facts: string[];
-  checkpointId: string | null;
-  playerLead: Lead;
-  playerOnFoot: boolean;
-  playerTransform: Transform;
-  jeepTransform: Transform;
-  jeepSeats: Record<SeatId, Lead | null>;
-  jeepFlags: {
-    dashOpen: boolean;
-    earthStrapTight: boolean;
-    starterReady: boolean;
-    plateInspected: boolean;
-    dryCaseHasSix: boolean;
-    dryCaseHasB2: boolean;
-  };
-  itemOwners: Record<ItemId, ItemOwner>;
-  weather: WeatherKind;
-  timeLabel: string;
-  worldSeed: number;
-  routeChoice: "none" | "market" | "forest";
-  savedAtIso: string;
-  // Never store live renderer handles.
-  [key: string]: unknown;
 }
 
 export interface SettingsDTO {
-  schemaVersion: number;
-  subtitleLanguage: SubtitleLanguage;
-  subtitleSize: "small" | "medium" | "large";
+  volume: number;
   qualityTier: QualityTier;
   adaptiveQuality: boolean;
   reducedShake: boolean;
-  motionBlur?: boolean;
-  holdToFrame: boolean;
-  assistedInteractions: boolean;
-  volumeMaster: number;
-  volumeAmbience: number;
-  volumeVoice: number;
-  storyVoice?: boolean;
-  keyBindings: Record<string, string>;
-}
-
-export interface AssetManifestEntry {
-  readonly id: string;
-  readonly version: string;
-  readonly kind: "cell" | "characters" | "vehicle" | "audio" | "film" | "ui";
-  readonly estimatedBytes: number;
-  readonly critical: boolean;
 }

@@ -1,34 +1,7 @@
 import type { SimCoreState } from "../../simulation";
-import { weatherToRainIntensity } from "../../simulation";
-import { findNearestCell, getLoadedCellsForPosition, isPositionOnRoad } from "./noorabad";
 
-export interface WorldStepResult {
-  activeCellId: string;
-  loadedCells: string[];
-  rainIntensity: number;
-  routeChoice: "none" | "market" | "forest";
-}
-
-export function stepWorldSystem(state: SimCoreState, dt: number): WorldStepResult {
-  const focusPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
-  const focusVel = state.playerOnFoot
-    ? state.playerVelocity
-    : {
-        x: Math.sin(state.jeep.yaw) * state.jeep.speed,
-        y: 0,
-        z: Math.cos(state.jeep.yaw) * state.jeep.speed
-      };
-
-  const activeCell = findNearestCell(focusPos);
-  state.activeCellId = activeCell.id;
-  state.loadedCells = getLoadedCellsForPosition(focusPos, focusVel);
-
-  const roadInfo = isPositionOnRoad(focusPos);
-  if (roadInfo.route === "market" || roadInfo.route === "forest") {
-    state.routeChoice = roadInfo.route;
-  }
-
-  // Update wildlife crossing gently near river / forest road
+/** Deer and peacocks wander to and fro across the forest road. */
+export function stepWorldSystem(state: SimCoreState, dt: number): void {
   for (const w of state.wildlife) {
     if (w.injured) continue;
     w.phase += dt * (w.kind === "peacock" ? 1.8 : 1.1);
@@ -45,11 +18,4 @@ export function stepWorldSystem(state: SimCoreState, dt: number): WorldStepResul
       }
     }
   }
-
-  return {
-    activeCellId: state.activeCellId,
-    loadedCells: state.loadedCells,
-    rainIntensity: weatherToRainIntensity(state.weather),
-    routeChoice: state.routeChoice
-  };
 }

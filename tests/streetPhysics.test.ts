@@ -1,26 +1,22 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { GameEvent, InputState } from "../src/contracts";
 import {
-  createDefaultItemOwners,
   createEmptyInput,
-  createInitialPursuitState,
   hasSolidLineOfSight,
   type SimCoreState
 } from "../src/simulation";
 import { stepActorsSystem } from "../src/systems/actors";
-import { startQuickPursuit, stepResponseSystem } from "../src/systems/response";
+import { startPursuit, stepResponseSystem } from "../src/systems/response";
 import { RapierJeepAdapter, stepJeepPhysics, stepTrafficSystem } from "../src/systems/vehicles";
 import { boxGap } from "../src/systems/vehicles/obb";
 import { lanePath, vehicleBox } from "../src/systems/vehicles/trafficSystem";
 import {
   FOOTPATH_WALKER_SPECS,
   NOORABAD_BUILDINGS,
+  createStreet,
   NOORABAD_PROTECTED_BAYS,
   NOORABAD_ROADS,
   NOORABAD_SPEED_HUMPS,
-  createDefaultJeep,
-  createInitialActors,
-  createInitialTraffic,
   createStreetProps,
   nearestOnLane
 } from "../src/systems/world";
@@ -28,34 +24,11 @@ import {
 const DT = 1 / 60;
 
 function makeState(options: { traffic?: boolean; weather?: SimCoreState["weather"] } = {}): SimCoreState {
-  const jeep = createDefaultJeep();
-  jeep.handbrake = 0;
-  return {
-    playerLead: "kabir",
-    playerOnFoot: false,
-    playerTransform: { position: { ...jeep.position }, yaw: jeep.yaw },
-    playerVelocity: { x: 0, y: 0, z: 0 },
-    playerCarrying: null,
-    firearmEquipped: false,
-    weather: options.weather ?? "clear",
-    timeLabel: "11:30 PM",
-    routeChoice: "none",
-    activeCellId: "naaz",
-    loadedCells: ["naaz"],
-    jeep,
-    actors: createInitialActors(),
-    traffic: options.traffic ? createInitialTraffic() : [],
-    wildlife: [],
-    pursuit: createInitialPursuitState(),
-    itemOwners: createDefaultItemOwners(),
-    facts: new Set(["studio_rival_triggered"]),
-    events: [],
-    worldSeed: 1994,
-    naazLettersLit: 4,
-    projectorMaskWidth: 0.65,
-    privateAudioUnlocked: false,
-    cinemaScreenState: "blank"
-  };
+  const s = createStreet({ weather: options.weather ?? "clear", wildlife: [] });
+  if (!options.traffic) s.traffic = [];
+  // These tests measure driving and police only, so passing the studio must not call the gang.
+  s.gang.cooldownSec = 1e9;
+  return s;
 }
 
 function place(s: SimCoreState, x: number, z: number, yaw: number, speed = 0) {
@@ -86,7 +59,7 @@ function tick(s: SimCoreState, a: RapierJeepAdapter, input: InputState, n: numbe
   a.step(s, { dt: DT, input, colliders, bays, speedHumps: city ? NOORABAD_SPEED_HUMPS : [] });
   stepActorsSystem(s, input, DT, colliders, bays);
   stepTrafficSystem(s, DT);
-  stepResponseSystem(s, input, DT, n, { inScene: false, inInterior: false, colliders, bays });
+  stepResponseSystem(s, DT, n, {  colliders, bays });
 }
 
 const gas = (extra: Partial<InputState> = {}): InputState => ({ ...createEmptyInput(), throttle: 1, ...extra });
@@ -409,7 +382,7 @@ describe("Police pursuit", () => {
     // Player stopped on the bazaar road; police start on the pharmacy road behind the cinema corner block.
     place(s, 30, -56, -Math.PI / 2);
     const a = await rig(s);
-    startQuickPursuit(s, 0, { x: 30, y: 0, z: 26 });
+    startPursuit(s, 0, { x: 30, y: 0, z: 26 });
     const unit = s.pursuit.units[0];
     unit.yaw = -Math.PI / 2;
     expect(hasSolidLineOfSight({ ...unit.position, y: 1 }, { x: 30, y: 1, z: -56 }, NOORABAD_BUILDINGS)).toBe(false);
@@ -437,7 +410,7 @@ describe("Police pursuit", () => {
     const s = makeState();
     place(s, 34, 26, Math.PI / 2);
     const a = await rig(s);
-    startQuickPursuit(s, 0, { x: 16, y: 0, z: 25.2 });
+    startPursuit(s, 0, { x: 16, y: 0, z: 25.2 });
     let progressAt = -1;
     let caughtAt = -1;
     let ramImpulse = 0;
@@ -458,7 +431,7 @@ describe("Police pursuit", () => {
     const s = makeState();
     place(s, 60, -56, -Math.PI / 2);
     const a = await rig(s);
-    startQuickPursuit(s, 0, { x: 90, y: 0, z: -56 });
+    startPursuit(s, 0, { x: 90, y: 0, z: -56 });
     const count = () => s.pursuit.units.filter((u) => u.kind === "jeep" && !u.wrecked).length;
     const counts: number[] = [];
     for (const stars of [1, 2, 3, 4, 5]) {
@@ -474,7 +447,7 @@ describe("Police pursuit", () => {
     place(s, -20, -100, Math.PI / 2);
     const a = await rig(s, false);
     s.props = [];
-    startQuickPursuit(s, 0, { x: 10, y: 0, z: -100 });
+    startPursuit(s, 0, { x: 10, y: 0, z: -100 });
     const unit = s.pursuit.units[0];
     s.pursuit.escapeThresholdSec = 999;
     let rams = 0;
@@ -513,7 +486,7 @@ describe("People and protected bays", () => {
     const s = makeState({ traffic: true });
     place(s, 16, 24, 0, 24);
     const a = await rig(s);
-    startQuickPursuit(s, 0, { x: 4, y: 0, z: 24 });
+    startPursuit(s, 0, { x: 4, y: 0, z: 24 });
     for (let n = 0; n < 300; n++) tick(s, a, gas(), n);
     const bodies = [s.jeep.position, ...s.pursuit.units.map((u) => u.position), ...s.traffic.map((t) => t.position), ...s.props!.map((p) => p.position)];
     for (const bay of NOORABAD_PROTECTED_BAYS) {
@@ -535,7 +508,7 @@ describe("Lifecycle and budget", () => {
       const s = makeState({ traffic: true });
       place(s, 34, 26, Math.PI / 2, 6);
       a.syncFromSim(s);
-      startQuickPursuit(s, 0, { x: 16, y: 0, z: 25.2 });
+      startPursuit(s, 0, { x: 16, y: 0, z: 25.2 });
       for (let n = 0; n < 5; n++) tick(s, a, gas(), n);
       counts.push(JSON.stringify(a.debugStats()));
       previous = s;
@@ -555,7 +528,7 @@ describe("Lifecycle and budget", () => {
     const s = makeState({ traffic: true });
     place(s, 34, 26, Math.PI / 2, 6);
     const a = await rig(s);
-    startQuickPursuit(s, 0, { x: 16, y: 0, z: 25.2 });
+    startPursuit(s, 0, { x: 16, y: 0, z: 25.2 });
     s.pursuit.stars = 5;
     s.pursuit.deadlineSec = 999;
     s.pursuit.arrestHoldSec = 999;
@@ -570,7 +543,7 @@ describe("Lifecycle and budget", () => {
       const t1 = performance.now();
       stepActorsSystem(s, input, DT, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS);
       stepTrafficSystem(s, DT);
-      stepResponseSystem(s, input, DT, n, { inScene: false, inInterior: false, colliders: NOORABAD_BUILDINGS, bays: NOORABAD_PROTECTED_BAYS });
+      stepResponseSystem(s, DT, n, {  colliders: NOORABAD_BUILDINGS, bays: NOORABAD_PROTECTED_BAYS });
       total += t1 - t0;
       all += performance.now() - t0;
       s.events.length = 0;

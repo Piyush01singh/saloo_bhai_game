@@ -56,7 +56,7 @@ type Tag =
   | { type: "prop"; prop: PropState };
 
 export interface ImpactReport {
-  with: "building" | "traffic" | "police" | "prop";
+  with: "building" | "traffic" | "police" | "gang" | "prop";
   targetId: string;
   impulse: number;
   position: Vec3 | null;
@@ -256,8 +256,9 @@ export class StreetWorld {
     this.police.delete(unit);
   }
 
-  drivePolice(state: SimCoreState, dt: number, plan: (unit: PursuitUnitState) => PolicePlan): void {
-    const units = state.pursuit.units.filter((u) => u.kind === "jeep" && u.active);
+  /** Drives every pursuing car, police and gang alike. */
+  drivePursuers(state: SimCoreState, dt: number, plan: (unit: PursuitUnitState) => PolicePlan): void {
+    const units = [...state.pursuit.units, ...state.gang.units].filter((u) => u.kind === "jeep" && u.active);
     for (const [unit, rig] of this.police) if (!units.includes(unit)) this.removePolice(unit, rig);
     const grip = Math.min(1, surfaceGrip(weatherToRainIntensity(state.weather)) * 1.12);
 
@@ -317,7 +318,7 @@ export class StreetWorld {
           brake = 1;
           if (Math.abs(v) < 2) handbrake = 1;
         } else if (v < target) {
-          drive = clamp((target - v) * 2, 0, 6 + state.pursuit.stars * 0.4) + dragDecel(v);
+          drive = clamp((target - v) * 2, 0, unit.service === "gang" ? 7.5 : 6 + state.pursuit.stars * 0.4) + dragDecel(v);
         } else {
           brake = clamp((v - target) / 7, 0, 1);
         }
@@ -354,7 +355,7 @@ export class StreetWorld {
     unit.canSeePlayer = false;
     unit.arrestProgress = 0;
     unit.sweepAngle = 0;
-    state.events.push({ type: "PoliceWrecked", unitId: unit.id, tick: lastSimTick(state) });
+    state.events.push({ type: unit.service === "gang" ? "GangWrecked" : "PoliceWrecked", unitId: unit.id, tick: lastSimTick(state) });
   }
 
   // ---------------------------------------------------------------- traffic
@@ -511,7 +512,7 @@ export class StreetWorld {
           let report: ImpactReport | null = null;
           if (other.type === "static") report = { with: "building", targetId: other.id, impulse, position: null };
           else if (other.type === "traffic") report = this.dynamicReport("traffic", other.tv.id, impulse, other.tv.position);
-          else if (other.type === "police") report = this.dynamicReport("police", other.unit.id, impulse, other.unit.position);
+          else if (other.type === "police") report = this.dynamicReport(other.unit.service === "gang" ? "gang" : "police", other.unit.id, impulse, other.unit.position);
           else if (other.type === "prop") report = this.dynamicReport("prop", other.prop.id, impulse, other.prop.position);
           if (report) {
             const prior = jeepHits.get(report.targetId);
@@ -599,6 +600,7 @@ export class StreetWorld {
         if (rig.wreckedSec > WRECK_CLEAR_SEC) {
           pursuitMemory(state.pursuit).retired.add(unit.id);
           state.pursuit.units = state.pursuit.units.filter((u) => u !== unit);
+          state.gang.units = state.gang.units.filter((u) => u !== unit);
           this.removePolice(unit, rig);
         }
       }

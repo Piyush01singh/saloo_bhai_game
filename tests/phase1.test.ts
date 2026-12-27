@@ -1,46 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { FixedClock, createDefaultItemOwners, createEmptyInput, createInitialPursuitState, type SimCoreState } from "../src/simulation";
+import { FixedClock, createEmptyInput, type SimCoreState } from "../src/simulation";
 import { clampAgainstProtectedBays, guardDamageAllowed, isProtectedEntity, stepActorsSystem, tryBoardJeep, tryExitJeep } from "../src/systems/actors";
 import { stepJeepPhysics, stepTrafficSystem } from "../src/systems/vehicles";
 import {
   NOORABAD_BUILDINGS,
+  createStreet,
   NOORABAD_PROTECTED_BAYS,
-  NOORABAD_SPEED_HUMPS,
-  createDefaultJeep,
-  createInitialActors,
-  createInitialTraffic,
-  createInitialWildlife
+  NOORABAD_SPEED_HUMPS
 } from "../src/systems/world";
 
 function makeState(weather: SimCoreState["weather"] = "clear"): SimCoreState {
-  const jeep = createDefaultJeep();
-  jeep.handbrake = 0;
-  return {
-    playerLead: "kabir",
-    playerOnFoot: false,
-    playerTransform: { position: { ...jeep.position }, yaw: jeep.yaw },
-    playerVelocity: { x: 0, y: 0, z: 0 },
-    playerCarrying: null,
-    firearmEquipped: false,
-    weather,
-    timeLabel: "11:30 PM",
-    routeChoice: "none",
-    activeCellId: "naaz",
-    loadedCells: ["naaz", "pharmacy"],
-    jeep,
-    actors: createInitialActors(),
-    traffic: createInitialTraffic(),
-    wildlife: createInitialWildlife(),
-    pursuit: createInitialPursuitState(),
-    itemOwners: createDefaultItemOwners(),
-    facts: new Set(),
-    events: [],
-    worldSeed: 1994,
-    naazLettersLit: 4,
-    projectorMaskWidth: 0.65,
-    privateAudioUnlocked: false,
-    cinemaScreenState: "blank"
-  };
+  return createStreet({ weather });
 }
 
 describe("Phase 1 · Prove the street", () => {
@@ -60,8 +30,7 @@ describe("Phase 1 · Prove the street", () => {
     const state = makeState("rain");
     const child = state.actors.find((a) => a.id === "child.pharmacy_1")!;
     expect(isProtectedEntity(child)).toBe(true);
-    expect(guardDamageAllowed(state, child, "vehicle")).toBe(false);
-    expect(guardDamageAllowed(state, child, "firearm")).toBe(false);
+    expect(guardDamageAllowed(state, child)).toBe(false);
     expect(state.events.every((e) => e.type === "ChildProtectionBlocked")).toBe(true);
 
     // Try pushing a jeep directly into the protected bay

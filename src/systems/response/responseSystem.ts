@@ -1,6 +1,5 @@
 import type {
   BuildingCollider,
-  InputState,
   ProtectedBay,
   PursuitUnitState,
   ServiceKind,
@@ -10,17 +9,15 @@ import type { SimCoreState } from "../../simulation";
 import {
   clamp,
   distXZ,
-  forwardFromYaw,
   hasSolidLineOfSight,
   lerp,
-  pointInAABBXZ,
   resolveCircleAABBXZ,
-  segmentIntersectsAABB,
   wrapAngle
 } from "../../simulation";
-import { clampAgainstProtectedBays, guardDamageAllowed, isProtectedEntity } from "../actors";
+import { clampAgainstProtectedBays, guardDamageAllowed } from "../actors";
 import { isPhysicsDriven, noteSimTick } from "../vehicles/physicsRegistry";
 import { NOORABAD_BUILDINGS } from "../world/noorabad";
+import { stepGang } from "./gang";
 import {
   MAX_STARS,
   canObserverSeePlayer,
@@ -39,107 +36,6 @@ export const PURSUIT_ESCAPE_SEC = 15;
 export const ARREST_RANGE_M = 5.0;
 /** A fresh chase cannot detain anyone for this long. */
 export const CHASE_GRACE_SEC = 6;
-
-export interface FirearmCheckResult {
-  allowed: boolean;
-  blockedReason: string | null;
-  aimingAtProtected: boolean;
-  aimHitTarget: { id: string; kind: "adult" | "deer" | "none"; position: Vec3 } | null;
-}
-
-export function isFirearmAllowed(
-  state: SimCoreState,
-  inScene: boolean,
-  inInterior: boolean,
-  bays: readonly ProtectedBay[]
-): { allowed: boolean; reason: string | null } {
-  if (!state.playerOnFoot) return { allowed: false, reason: "Stowed in vehicle" };
-  if (inScene) return { allowed: false, reason: "Disabled during story scene" };
-  if (inInterior) return { allowed: false, reason: "Disabled inside interior" };
-  for (const bay of bays) {
-    if (bay.hasChildren && pointInAABBXZ(state.playerTransform.position, bay.bounds, 2.0)) {
-      return { allowed: false, reason: "Protected area — firing disabled" };
-    }
-  }
-  return { allowed: true, reason: null };
-}
-
-function getAimRayEnd(state: SimCoreState, range = 36): { origin: Vec3; end: Vec3; dir: Vec3 } {
-  const origin = {
-    x: state.playerTransform.position.x,
-    y: 1.35,
-    z: state.playerTransform.position.z
-  };
-  const dir = forwardFromYaw(state.playerTransform.yaw);
-  return {
-    origin,
-    dir,
-    end: {
-      x: origin.x + dir.x * range,
-      y: 1.15,
-      z: origin.z + dir.z * range
-    }
-  };
-}
-
-function rayHitsProtectedBay(origin: Vec3, end: Vec3, bays: readonly ProtectedBay[]): ProtectedBay | null {
-  for (const bay of bays) {
-    if (!bay.hasChildren) continue;
-    if (segmentIntersectsAABB(origin, end, bay.bounds) !== null) {
-      return bay;
-    }
-  }
-  return null;
-}
-
-function findAimTarget(
-  state: SimCoreState,
-  colliders: readonly BuildingCollider[],
-  bays: readonly ProtectedBay[]
-): { aimingAtProtected: boolean; protectedBay: ProtectedBay | null; target: { id: string; kind: "adult" | "deer"; position: Vec3 } | null } {
-  const { origin, dir, end } = getAimRayEnd(state, 36);
-  const blockedBay = rayHitsProtectedBay(origin, end, bays);
-  if (blockedBay) {
-    return { aimingAtProtected: true, protectedBay: blockedBay, target: null };
-  }
-
-  let bestDist = 36;
-  let bestTarget: { id: string; kind: "adult" | "deer"; position: Vec3 } | null = null;
-
-  // Check unprotected adults (NEVER children!)
-  for (const actor of state.actors) {
-    if (actor.inVehicle || actor.role === "lead" || actor.injured) continue;
-    if (isProtectedEntity(actor)) {
-      // Never lock or target a child
-      continue;
-    }
-    const dx = actor.position.x - origin.x;
-    const dz = actor.position.z - origin.z;
-    const d = Math.hypot(dx, dz);
-    if (d > bestDist || d < 0.2) continue;
-    const dot = (dx * dir.x + dz * dir.z) / d;
-    if (dot > 0.96 && hasSolidLineOfSight(origin, { x: actor.position.x, y: 1.2, z: actor.position.z }, colliders)) {
-      bestDist = d;
-      bestTarget = { id: actor.id, kind: "adult", position: { ...actor.position } };
-    }
-  }
-
-  // Check deer
-  for (const w of state.wildlife) {
-    if (w.kind !== "deer" || w.injured) continue;
-    const dx = w.position.x - origin.x;
-    const dz = w.position.z - origin.z;
-    const d = Math.hypot(dx, dz);
-    if (d > bestDist || d < 0.2) continue;
-    const dot = (dx * dir.x + dz * dir.z) / d;
-    if (dot > 0.96 && hasSolidLineOfSight(origin, { x: w.position.x, y: 0.9, z: w.position.z }, colliders)) {
-      bestDist = d;
-      bestTarget = { id: w.id, kind: "deer", position: { ...w.position } };
-    }
-  }
-
-  return { aimingAtProtected: false, protectedBay: null, target: bestTarget };
-}
 
 /**
  * Brings the number of working police cars up to what the star level calls for.
@@ -179,7 +75,6 @@ function dispatchPolice(
       sightHalfAngleRad: stats.sightHalfAngleRad,
       canSeePlayer: false,
       arrestProgress: 0,
-      cellId: state.activeCellId,
       active: true
     });
   }
@@ -196,15 +91,8 @@ function dispatchPolice(
   return cars()[0];
 }
 
-/**
- * Starts an immediate playable chase (Quick Chase mode) with zero victims,
- * zero injuries and one police jeep behind the player.
- */
-export function startQuickPursuit(
-  state: SimCoreState,
-  tick: number,
-  spawnPos?: Vec3
-): void {
+/** Starts a fresh one-star chase. The call came in from where the player is, so the car heads straight there. */
+export function startPursuit(state: SimCoreState, tick: number, spawnPos?: Vec3): void {
   const targetPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
   const p = state.pursuit;
   p.active = true;
@@ -217,29 +105,28 @@ export function startQuickPursuit(
   p.victimIds = [];
   p.activeServices = ["police"];
   p.anyObserverSeesPlayer = true;
-  p.units = [];
+  p.units = p.units.filter((u) => u.kind === "rescue");
 
   const memory = resetPursuitMemory(p);
   memory.graceSec = CHASE_GRACE_SEC;
   memory.hadContact = true;
 
-  const policePos = spawnPos ?? { x: targetPos.x - 20, y: 0, z: targetPos.z };
-  const police = dispatchPolice(state, targetPos, policePos)!;
+  const police = dispatchPolice(state, targetPos, spawnPos)!;
   police.speed = 6.5;
   police.canSeePlayer = true;
 }
 
+/** Running someone over is the one crime in the game: it starts the police chase, or raises it a star. */
 export function registerConfirmedIncident(
   state: SimCoreState,
   victimId: string,
   kind: "adult" | "deer",
-  source: "vehicle" | "firearm",
   tick: number,
   incidentPos: Vec3
 ): void {
   // Double-check child protection before anything touches pursuit
   const actor = state.actors.find((a) => a.id === victimId);
-  if (actor && !guardDamageAllowed(state, actor, source)) {
+  if (actor && !guardDamageAllowed(state, actor)) {
     return;
   }
 
@@ -261,23 +148,14 @@ export function registerConfirmedIncident(
       sightHalfAngleRad: 0,
       canSeePlayer: false,
       arrestProgress: 0,
-      cellId: state.activeCellId,
       active: true
     });
   }
 
   if (!p.active) {
-    resetPursuitMemory(p);
-    p.units = p.units.filter((u) => u.kind === "rescue");
-    p.active = true;
-    p.startTick = tick;
-    p.elapsedSec = 0;
-    p.deadlineSec = PURSUIT_DEADLINE_SEC;
-    p.unseenSec = 0;
-    p.stars = 1;
-    p.lastResult = "none";
+    startPursuit(state, tick);
     p.victimIds = [victimId];
-    p.activeServices = [requiredService];
+    if (requiredService !== "police") p.activeServices.push(requiredService);
   } else {
     // NEVER extend deadline!
     if (!p.activeServices.includes(requiredService)) {
@@ -293,9 +171,10 @@ export function registerConfirmedIncident(
   const targetPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
   dispatchPolice(state, targetPos);
 
-  state.events.push({ type: "Injury", victim: victimId, kind, source, tick });
+  state.events.push({ type: "Injury", victim: victimId, kind, tick });
 }
 
+/** Moves a police car without a rigid body: the fallback when the physics engine could not start. */
 function moveKinematicPolice(
   state: SimCoreState,
   unit: PursuitUnitState,
@@ -573,71 +452,41 @@ function stepEntityImpact(
   entity.position.z = safe.z;
 }
 
+/** Once the street has calmed down, people and deer who were hurt are back on their feet out of sight. */
+const RECOVER_SEC = 25;
+const RECOVER_DIST_M = 55;
+
+function recoverVictims(state: SimCoreState, dt: number, playerPos: Vec3): void {
+  for (const victim of [...state.actors, ...state.wildlife]) {
+    if (!victim.injured) continue;
+    victim.injuredSec = (victim.injuredSec ?? 0) + dt;
+    if (victim.injuredSec < RECOVER_SEC || distXZ(victim.position, playerPos) < RECOVER_DIST_M) continue;
+    victim.injured = false;
+    victim.injuredSec = 0;
+    victim.impactVel = undefined;
+    victim.impactSpin = 0;
+    victim.impactTime = 0;
+    victim.position.y = 0;
+    if ("role" in victim) victim.pose = "stand";
+    else victim.rescueDispatched = false;
+  }
+}
+
 export function stepResponseSystem(
   state: SimCoreState,
-  input: InputState,
   dt: number,
   tick: number,
-  options: {
-    inScene: boolean;
-    inInterior: boolean;
-    colliders: readonly BuildingCollider[];
-    bays: readonly ProtectedBay[];
-  }
-): FirearmCheckResult {
-  const { inScene, inInterior, colliders, bays } = options;
+  options: { colliders: readonly BuildingCollider[]; bays: readonly ProtectedBay[] }
+): void {
+  const { colliders, bays } = options;
   noteSimTick(state, tick);
-
-  // Firearm toggle/holster (stowed by default)
-  const allowCheck = isFirearmAllowed(state, inScene, inInterior, bays);
-  if (input.firearmHolsterPressed || !allowCheck.allowed) {
-    state.firearmEquipped = false;
-  } else if (input.firearmTogglePressed) {
-    state.firearmEquipped = !state.firearmEquipped;
-  }
-
-  let aimingAtProtected = false;
-  let aimHitTarget: { id: string; kind: "adult" | "deer" | "none"; position: Vec3 } | null = null;
-
-  if (state.firearmEquipped && allowCheck.allowed) {
-    const aimRes = findAimTarget(state, colliders, bays);
-    aimingAtProtected = aimRes.aimingAtProtected;
-    aimHitTarget = aimRes.target;
-
-    if (input.firearmFirePressed) {
-      if (aimRes.aimingAtProtected && aimRes.protectedBay?.childIds[0]) {
-        // Hard block firing through occupied protected bays
-        state.events.push({
-          type: "ChildProtectionBlocked",
-          entityId: aimRes.protectedBay.childIds[0],
-          reason: "aim"
-        });
-      } else if (aimRes.target) {
-        if (aimRes.target.kind === "adult") {
-          const actor = state.actors.find((a) => a.id === aimRes.target!.id);
-          if (actor && guardDamageAllowed(state, actor, "firearm")) {
-            actor.injured = true;
-            actor.pose = "injure";
-            registerConfirmedIncident(state, actor.id, "adult", "firearm", tick, actor.position);
-          }
-        } else {
-          const deer = state.wildlife.find((w) => w.id === aimRes.target!.id);
-          if (deer && !deer.injured) {
-            deer.injured = true;
-            deer.rescueDispatched = true;
-            registerConfirmedIncident(state, deer.id, "deer", "firearm", tick, deer.position);
-          }
-        }
-      }
-    }
-  }
 
   // Adult pedestrian vehicle collision detection (children are ALWAYS protected!)
   if (!state.playerOnFoot && Math.abs(state.jeep.speed) > 2.2) {
     for (const actor of state.actors) {
       if (actor.inVehicle || actor.role === "lead" || actor.injured) continue;
       if (jeepStrikes(state.jeep, actor.position, 0.3)) {
-        if (guardDamageAllowed(state, actor, "vehicle")) {
+        if (guardDamageAllowed(state, actor)) {
           const launch = launchFromJeepImpact(state.jeep, actor.position, false);
           let safeStart = launch.initialPos;
           for (const c of colliders) {
@@ -654,7 +503,7 @@ export function stepResponseSystem(
           state.jeep.speed *= 0.62;
           state.jeep.suspensionVel -= 1.45;
           state.jeep.pitch = clamp(state.jeep.pitch + 0.032, -0.095, 0.095);
-          registerConfirmedIncident(state, actor.id, "adult", "vehicle", tick, actor.position);
+          registerConfirmedIncident(state, actor.id, "adult", tick, actor.position);
         }
       }
     }
@@ -679,7 +528,7 @@ export function stepResponseSystem(
         state.jeep.speed *= 0.56;
         state.jeep.suspensionVel -= 1.85;
         state.jeep.pitch = clamp(state.jeep.pitch + 0.045, -0.095, 0.095);
-        registerConfirmedIncident(state, w.id, "deer", "vehicle", tick, w.position);
+        registerConfirmedIncident(state, w.id, "deer", tick, w.position);
       }
     }
   }
@@ -696,38 +545,12 @@ export function stepResponseSystem(
     }
   }
 
-  // Original fictional Old Studio / Film Industry District rival chase trigger
-  // (Strictly preserves the 2-vehicle cap: reuses single pursuit jeep, zero real-world criminal figures!)
-  if (
-    !state.playerOnFoot &&
-    !state.facts.has("studio_rival_triggered") &&
-    state.jeep.position.x >= 122 &&
-    state.jeep.position.x <= 165 &&
-    state.jeep.position.z >= 6 &&
-    state.jeep.position.z <= 40 &&
-    Math.abs(state.jeep.speed) > 1.5
-  ) {
-    state.facts.add("studio_rival_triggered");
-    if (!state.pursuit.active) {
-      startQuickPursuit(state, tick, { x: state.jeep.position.x - 20, y: 0, z: state.jeep.position.z });
-    } else {
-      state.pursuit.stars = Math.min(MAX_STARS, Math.max(state.pursuit.stars, 2));
-      dispatchPolice(state, state.jeep.position);
-    }
-  }
-
-  // Stars raised from outside (scoring, scripted beats) bring more cars too.
-  if (state.pursuit.active && state.pursuit.stars > pursuitMemory(state.pursuit).dispatchedStars) {
-    dispatchPolice(state, state.playerOnFoot ? state.playerTransform.position : state.jeep.position);
-  }
-
   const playerPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
+  recoverVictims(state, dt, playerPos);
+  stepGang(state, dt, tick, playerPos, colliders, bays);
+  // Stars raised from outside bring more cars too.
+  if (state.pursuit.active && state.pursuit.stars > pursuitMemory(state.pursuit).dispatchedStars) {
+    dispatchPolice(state, playerPos);
+  }
   advancePursuitClock(state, dt, tick, playerPos, colliders, undefined, bays);
-
-  return {
-    allowed: allowCheck.allowed,
-    blockedReason: allowCheck.reason,
-    aimingAtProtected,
-    aimHitTarget
-  };
 }

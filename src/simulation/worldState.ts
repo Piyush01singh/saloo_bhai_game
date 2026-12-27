@@ -1,10 +1,10 @@
 import type {
   ActorState,
   BuildingCollider,
+  CoinState,
   GameEvent,
+  GangState,
   InputState,
-  ItemId,
-  ItemOwner,
   JeepState,
   Lead,
   PropState,
@@ -29,17 +29,8 @@ export function createEmptyInput(): InputState {
     jog: false,
     interactPressed: false,
     cameraCyclePressed: false,
-    pausePressed: false,
     lookDeltaX: 0,
-    lookDeltaY: 0,
-    zoomDelta: 0,
-    framingHeld: false,
-    capturePressed: false,
-    firearmTogglePressed: false,
-    firearmAimHeld: false,
-    firearmFirePressed: false,
-    firearmHolsterPressed: false,
-    gesturePressed: false
+    lookDeltaY: 0
   };
 }
 
@@ -104,21 +95,8 @@ export function createInitialPursuitState(): PursuitState {
   };
 }
 
-export function createDefaultItemOwners(): Record<ItemId, ItemOwner> {
-  return {
-    reel_six: "studio_bench",
-    reel_trailer: "studio_bench",
-    clipping: "studio_bench",
-    contact_print: "jeep_dash",
-    key_17: "jeep_dash",
-    audio_take_private: "meera",
-    reel_a2: "vault_17",
-    reel_b1: "vault_17",
-    reel_b2: "vault_17",
-    spanner_ring: "jeep_case",
-    firearm: "kabir",
-    postcard_clock: "garage_table"
-  };
+export function createInitialGangState(): GangState {
+  return { active: false, elapsedSec: 0, lostSec: 0, cooldownSec: 0, units: [] };
 }
 
 export function weatherToRainIntensity(weather: WeatherKind): number {
@@ -159,25 +137,14 @@ export interface SimCoreState {
   playerOnFoot: boolean;
   playerTransform: Transform;
   playerVelocity: { x: number; y: number; z: number };
-  playerCarrying: ItemId | null;
-  firearmEquipped: boolean;
   weather: WeatherKind;
-  timeLabel: string;
-  routeChoice: "none" | "market" | "forest";
-  activeCellId: string;
-  loadedCells: string[];
   jeep: JeepState;
   actors: ActorState[];
   traffic: TrafficVehicleState[];
   props?: PropState[];
+  coins?: CoinState[];
   wildlife: WildlifeState[];
   pursuit: PursuitState;
-  itemOwners: Record<ItemId, ItemOwner>;
-  facts: Set<string>;
+  gang: GangState;
   events: GameEvent[];
-  worldSeed: number;
-  naazLettersLit: number;
-  projectorMaskWidth: number;
-  privateAudioUnlocked: boolean;
-  cinemaScreenState: "blank" | "film_tight" | "film_dev_insert" | "credits" | "photos" | "b2_full" | "dark";
 }

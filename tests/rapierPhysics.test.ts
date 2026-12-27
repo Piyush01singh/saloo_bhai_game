@@ -1,45 +1,16 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createDefaultItemOwners, createEmptyInput, createInitialPursuitState, type SimCoreState } from "../src/simulation";
+import { createEmptyInput, type SimCoreState } from "../src/simulation";
 import { RapierJeepAdapter, createFallbackJeepAdapter } from "../src/systems/vehicles";
 import {
   NOORABAD_BUILDINGS,
+  createStreet,
   NOORABAD_PROTECTED_BAYS,
-  NOORABAD_SPEED_HUMPS,
-  createDefaultJeep,
-  createInitialActors,
-  createInitialWildlife
+  NOORABAD_SPEED_HUMPS
 } from "../src/systems/world";
-import { startQuickPursuit, stepResponseSystem } from "../src/systems/response";
+import { startPursuit, stepResponseSystem } from "../src/systems/response";
 
 function makeState(weather: SimCoreState["weather"] = "clear"): SimCoreState {
-  const jeep = createDefaultJeep();
-  jeep.handbrake = 0;
-  return {
-    playerLead: "kabir",
-    playerOnFoot: false,
-    playerTransform: { position: { ...jeep.position }, yaw: jeep.yaw },
-    playerVelocity: { x: 0, y: 0, z: 0 },
-    playerCarrying: null,
-    firearmEquipped: false,
-    weather,
-    timeLabel: "11:30 PM",
-    routeChoice: "none",
-    activeCellId: "naaz",
-    loadedCells: ["naaz", "pharmacy"],
-    jeep,
-    actors: createInitialActors(),
-    traffic: [],
-    wildlife: createInitialWildlife(),
-    pursuit: createInitialPursuitState(),
-    itemOwners: createDefaultItemOwners(),
-    facts: new Set(),
-    events: [],
-    worldSeed: 1994,
-    naazLettersLit: 4,
-    projectorMaskWidth: 0.65,
-    privateAudioUnlocked: false,
-    cinemaScreenState: "blank"
-  };
+  return createStreet({ weather, traffic: [] });
 }
 
 const adapters: RapierJeepAdapter[] = [];
@@ -185,11 +156,9 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
     s.jeep.position = { x: 20, y: 0, z: 26 };
     s.jeep.yaw = Math.PI / 2;
     s.jeep.speed = 10;
-    startQuickPursuit(s, 1, { x: 18, y: 0, z: 26 });
+    startPursuit(s, 1, { x: 18, y: 0, z: 26 });
 
-    stepResponseSystem(s, createEmptyInput(), 1 / 60, 2, {
-      inScene: false,
-      inInterior: false,
+    stepResponseSystem(s, 1 / 60, 2, { 
       colliders: NOORABAD_BUILDINGS,
       bays: NOORABAD_PROTECTED_BAYS
     });
@@ -203,9 +172,7 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
     adult.position = { x: 20.6, y: 0, z: 26.2 };
     adult.injured = false;
     const speedBefore = s.jeep.speed;
-    stepResponseSystem(s, createEmptyInput(), 1 / 60, 3, {
-      inScene: false,
-      inInterior: false,
+    stepResponseSystem(s, 1 / 60, 3, { 
       colliders: NOORABAD_BUILDINGS,
       bays: NOORABAD_PROTECTED_BAYS
     });
@@ -214,9 +181,7 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
     expect(s.jeep.speed).toBeLessThan(speedBefore);
     const adultStartX = adult.position.x;
     for (let t = 4; t < 95; t++) {
-      stepResponseSystem(s, createEmptyInput(), 1 / 60, t, {
-        inScene: false,
-        inInterior: false,
+      stepResponseSystem(s, 1 / 60, t, { 
         colliders: NOORABAD_BUILDINGS,
         bays: NOORABAD_PROTECTED_BAYS
       });
@@ -226,7 +191,7 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
     expect(s.actors.filter((a) => a.ageGroup === "child").every((c) => !c.injured)).toBe(true);
   });
 
-  it("applies deer collision physics, dispatches rescue and police chase, and triggers Old Studio rival pursuit", () => {
+  it("applies deer collision physics and dispatches rescue and police chase", () => {
     const s = makeState("rain");
     const deer = s.wildlife.find((w) => w.id === "wildlife.deer_1")!;
     deer.position = { x: 135, y: 0, z: -86 };
@@ -235,9 +200,7 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
     s.jeep.speed = 11;
     const beforeSpd = s.jeep.speed;
 
-    stepResponseSystem(s, createEmptyInput(), 1 / 60, 10, {
-      inScene: false,
-      inInterior: false,
+    stepResponseSystem(s, 1 / 60, 10, { 
       colliders: NOORABAD_BUILDINGS,
       bays: NOORABAD_PROTECTED_BAYS
     });
@@ -251,29 +214,12 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
 
     const deerStartX = deer.position.x;
     for (let t = 11; t < 110; t++) {
-      stepResponseSystem(s, createEmptyInput(), 1 / 60, t, {
-        inScene: false,
-        inInterior: false,
+      stepResponseSystem(s, 1 / 60, t, { 
         colliders: NOORABAD_BUILDINGS,
         bays: NOORABAD_PROTECTED_BAYS
       });
     }
     expect(deer.position.x).toBeGreaterThan(deerStartX + 1.0);
     expect(deer.position.y).toBe(0);
-
-    // Passing Old Studio triggers fictional rival chase while keeping 2-vehicle cap
-    const st2 = makeState("rain");
-    st2.jeep.position = { x: 138, y: 0, z: 24 };
-    st2.jeep.yaw = Math.PI / 2;
-    st2.jeep.speed = 8;
-    stepResponseSystem(st2, createEmptyInput(), 1 / 60, 1, {
-      inScene: false,
-      inInterior: false,
-      colliders: NOORABAD_BUILDINGS,
-      bays: NOORABAD_PROTECTED_BAYS
-    });
-    expect(st2.facts.has("studio_rival_triggered")).toBe(true);
-    expect(st2.pursuit.active).toBe(true);
-    expect(st2.pursuit.units.filter((u) => u.kind === "jeep")).toHaveLength(1);
   });
 });

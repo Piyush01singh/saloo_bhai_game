@@ -7,6 +7,7 @@ import type { BuildingCollider, GameEvent, InputState, ProtectedBay, SpeedHump, 
 import type { SimCoreState } from "../../simulation";
 import { clamp, weatherToRainIntensity, wrapAngle } from "../../simulation";
 import { syncSeatedActors } from "../actors";
+import { planGangMove } from "../response/gang";
 import { planPoliceMove } from "../response/policeDriver";
 import { quatFromYaw, yawPitchRoll, REST_Y, WHEEL_RADIUS, SUSP_REST } from "./raycastCar";
 import { StreetWorld, type ImpactReport } from "./streetWorld";
@@ -41,6 +42,9 @@ const PROP_COOLDOWN_SEC = 1.2;
 /** Below these contact impulses (N·s) a touch is just a scrape. */
 const MIN_IMPULSE_SOLID = 2500;
 const MIN_IMPULSE_PROP = 6;
+const HEAL_PER_SEC = 0.025;
+/** Share of the jeep's health one full-force hit takes. */
+const HIT_DAMAGE = { building: 0.14, traffic: 0.14, police: 0.12, gang: 0.2, prop: 0 };
 
 export class RapierJeepAdapter implements JeepPhysicsAdapter {
   private rapier: RapierModule | null = null;
@@ -53,6 +57,7 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
 
   private last = { x: 0, z: 0, yaw: 0, speed: 0 };
   private clockSec = 0;
+  private sinceHitSec = 0;
   private stuckSec = 0;
   private drift = { active: false, seconds: 0, meters: 0, quietSec: 0 };
   private impactAt = new Map<string, number>();
@@ -82,7 +87,8 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
       this.rebuild(state);
       this._ready = true;
       return true;
-    } catch {
+    } catch (error) {
+      console.warn("Rapier could not start, using fallback physics", error);
       this.dispose();
       return false;
     }
@@ -176,7 +182,7 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
     }
 
     this.driveJeep(state, input, dt);
-    this.drivePolice(state, params);
+    this.drivePursuers(state, params);
     street.driveTraffic(state, dt);
 
     const impacts = street.step(dt);
@@ -261,10 +267,10 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
     car.stabilise(controls, driving ? clamp(input.steer, -1, 1) : 0, dt);
   }
 
-  private drivePolice(state: SimCoreState, params: VehicleStepParams): void {
+  private drivePursuers(state: SimCoreState, params: VehicleStepParams): void {
     const playerPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
-    this.street!.drivePolice(state, params.dt, (unit) =>
-      planPoliceMove(state, unit, playerPos, params.colliders, params.bays));
+    this.street!.drivePursuers(state, params.dt, (unit) =>
+      (unit.service === "gang" ? planGangMove : planPoliceMove)(state, unit, playerPos, params.colliders, params.bays));
   }
 
   private readJeep(state: SimCoreState, dt: number, bays: readonly ProtectedBay[]): void {
@@ -310,7 +316,9 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
     jeep.speed = speed;
     jeep.angularVel = body.angvel().y;
     jeep.wheelContact = [...car.telemetry.contacts];
-    jeep.damage ??= 0;
+    // Dents knock themselves out while nobody is hitting the jeep.
+    this.sinceHitSec += dt;
+    jeep.damage = Math.max(0, (jeep.damage ?? 0) - (this.sinceHitSec > 5 ? HEAL_PER_SEC * dt : 0));
     stepEngineRpm(jeep, speed, dt);
     jeep.wheelSpin += (speed / WHEEL_RADIUS) * dt;
 
@@ -344,7 +352,10 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
         y: 0.7,
         z: jeep.position.z + Math.cos(jeep.yaw) * 1.9 * Math.sign(jeep.speed || 1)
       };
-      if (hit.with !== "prop" && hit.impulse > 4000) jeep.damage = clamp((jeep.damage ?? 0) + strength * 0.22, 0, 1);
+      if (hit.with !== "prop" && hit.impulse > 4000) {
+        jeep.damage = clamp((jeep.damage ?? 0) + strength * HIT_DAMAGE[hit.with], 0, 1);
+        this.sinceHitSec = 0;
+      }
       const event: GameEvent = {
         type: "VehicleImpact",
         with: hit.with,
@@ -391,7 +402,7 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
       check(t.id, { x: t.position.x, z: t.position.z, yaw: t.yaw, halfW: t.width / 2, halfL: t.length / 2 },
         Math.sin(t.yaw) * t.speed, Math.cos(t.yaw) * t.speed);
     }
-    for (const u of state.pursuit.units) {
+    for (const u of [...state.pursuit.units, ...state.gang.units]) {
       if (u.kind !== "jeep") continue;
       check(u.id, { x: u.position.x, z: u.position.z, yaw: u.yaw, halfW: 0.9, halfL: 1.9 },
         Math.sin(u.yaw) * u.speed, Math.cos(u.yaw) * u.speed);

@@ -75,7 +75,7 @@ function obstaclesFor(state: SimCoreState): { box: Box2; owner: object | null }[
   const out: { box: Box2; owner: object | null }[] = [];
   const j = state.jeep;
   out.push({ box: { x: j.position.x, z: j.position.z, yaw: j.yaw, halfW: 0.95, halfL: 1.95 }, owner: j });
-  for (const u of state.pursuit.units) {
+  for (const u of [...state.pursuit.units, ...state.gang.units]) {
     if (u.active && u.kind === "jeep") {
       out.push({ box: { x: u.position.x, z: u.position.z, yaw: u.yaw, halfW: 0.95, halfL: 1.95 }, owner: u });
     }

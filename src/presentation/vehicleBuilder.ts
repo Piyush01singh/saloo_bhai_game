@@ -412,11 +412,6 @@ export function buildJeepVisual(): JeepVisual {
 
 const tmpQuat = new THREE.Quaternion();
 
-/** Recolours the body paint; null restores the factory red. */
-export function setJeepVisualPaint(vis: JeepVisual, hex: string | null): void {
-  vis.body.userData.paint.value.set(hex ?? FACTORY_RED);
-}
-
 export function updateJeepVisual(vis: JeepVisual, jeep: JeepState, timeSec = 0): void {
   vis.root.position.set(jeep.position.x, jeep.rotation ? jeep.position.y : 0, jeep.position.z);
   // With a physics rotation the pose is complete: adding suspension, pitch or roll would double it.

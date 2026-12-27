@@ -5,63 +5,10 @@ import type {
   SpeedHump,
   TrafficVehicleState,
   Vec3,
-  WildlifeState,
-  WorldCellDef
+  WildlifeState
 } from "../../contracts";
 import { createInitialJeepState } from "../../simulation";
 import { buildLoopPath, sampleLane } from "./lanes";
-
-export const NOORABAD_CELLS: readonly WorldCellDef[] = [
-  {
-    id: "naaz",
-    label: "Naaz Cinema & Auto Stand",
-    labelHi: "नाज़ सिनेमा और ऑटो स्टैंड",
-    center: { x: 0, y: 0, z: 4 },
-    radius: 36,
-    neighbors: ["pharmacy", "bazaar", "river_forest"]
-  },
-  {
-    id: "pharmacy",
-    label: "Pharmacy Bend & Depot",
-    labelHi: "दवाखाना मोड़ और डिपो",
-    center: { x: 34, y: 0, z: 26 },
-    radius: 40,
-    neighbors: ["naaz", "garage", "studio"],
-    isProtected: true
-  },
-  {
-    id: "garage",
-    label: "Raghu Motors",
-    labelHi: "रघु मोटर्स",
-    center: { x: 60, y: 0, z: -24 },
-    radius: 32,
-    neighbors: ["pharmacy", "bazaar"]
-  },
-  {
-    id: "studio",
-    label: "Old Studio & Cutting Room",
-    labelHi: "पुराना स्टूडियो और कटिंग रूम",
-    center: { x: 146, y: 0, z: 24 },
-    radius: 40,
-    neighbors: ["pharmacy", "bazaar", "river_forest"]
-  },
-  {
-    id: "bazaar",
-    label: "Sadar Bazaar",
-    labelHi: "सदर बाज़ार",
-    center: { x: 64, y: 0, z: -56 },
-    radius: 56,
-    neighbors: ["naaz", "garage", "studio", "river_forest"]
-  },
-  {
-    id: "river_forest",
-    label: "River Ghat & Forest Bridge",
-    labelHi: "नदी घाट और जंगल पुल",
-    center: { x: 96, y: 0, z: -88 },
-    radius: 72,
-    neighbors: ["studio", "bazaar", "naaz"]
-  }
-];
 
 export interface RoadSegment {
   id: string;
@@ -686,9 +633,9 @@ const TRAFFIC_PLAN: readonly (readonly [string, readonly TrafficKind[], number])
   ["lane.forest_loop", ["truck", "scooter", "sedan", "rickshaw", "taxi"], 0.11]
 ];
 
-/** Start points used by chapters, free drive and quick chase: nothing spawns on top of them. */
+/** Places where the jeep may start or be parked: nothing spawns on top of them. */
 const SPAWN_KEEP_CLEAR: readonly (readonly [number, number])[] = [
-  [0, 12], [0, 6], [34, 26], [16, 25], [150, 22], [50, -20], [52, -20], [48.5, -26], [135, -84], [92, -56]
+  [0, -30], [0, 12], [34, 26], [16, 25], [150, 22], [50, -20], [52, -20], [48.5, -26], [135, -84], [92, -56]
 ];
 
 export function createInitialTraffic(): TrafficVehicleState[] {
@@ -724,93 +671,36 @@ export function createInitialTraffic(): TrafficVehicleState[] {
   return out;
 }
 
+/** [x, z, first side of the road to walk to]. The herd lives along the forest road and keeps crossing it. */
+const DEER_SPOTS: readonly (readonly [number, number, 1 | -1])[] = [
+  [135, -83.5, -1], [58, -90.8, 1], [46, -81.2, -1], [24, -91, 1], [142, -91, 1], [12, -82, -1]
+];
+
 export function createInitialWildlife(): WildlifeState[] {
-  return [
-    {
-      id: "wildlife.deer_1",
-      kind: "deer",
-      position: { x: 135, y: 0, z: -83.5 },
-      yaw: Math.PI,
-      targetOffset: -1,
-      phase: 0.3,
-      crossing: true,
-      injured: false,
-      rescueDispatched: false
-    },
-    {
-      id: "wildlife.deer_2",
-      kind: "deer",
-      position: { x: 52, y: 0, z: -88.2 },
-      yaw: 0,
-      targetOffset: 1,
-      phase: 1.8,
-      crossing: false,
-      injured: false,
-      rescueDispatched: false
-    },
-    {
-      id: "wildlife.peacock_1",
-      kind: "peacock",
-      position: { x: 126, y: 0, z: -85.4 },
-      yaw: 0,
-      targetOffset: 1,
-      phase: 0.9,
-      crossing: true,
-      injured: false,
-      rescueDispatched: false
-    }
-  ];
+  const deer: WildlifeState[] = DEER_SPOTS.map(([x, z, side], i) => ({
+    id: `wildlife.deer_${i + 1}`,
+    kind: "deer",
+    position: { x, y: 0, z },
+    yaw: side > 0 ? 0 : Math.PI,
+    targetOffset: side,
+    phase: 0.3 + i * 1.5,
+    crossing: true,
+    injured: false,
+    rescueDispatched: false
+  }));
+  return [...deer, {
+    id: "wildlife.peacock_1",
+    kind: "peacock",
+    position: { x: 126, y: 0, z: -85.4 },
+    yaw: 0,
+    targetOffset: 1,
+    phase: 0.9,
+    crossing: true,
+    injured: false,
+    rescueDispatched: false
+  }];
 }
 
 export function createDefaultJeep() {
   return createInitialJeepState({ position: { x: 0, y: 0, z: 12 }, yaw: 0 });
-}
-
-export function findNearestCell(pos: Vec3): WorldCellDef {
-  let best = NOORABAD_CELLS[0];
-  let bestDist = Infinity;
-  for (const cell of NOORABAD_CELLS) {
-    const d = Math.hypot(pos.x - cell.center.x, pos.z - cell.center.z);
-    if (d < bestDist) {
-      bestDist = d;
-      best = cell;
-    }
-  }
-  return best;
-}
-
-export function getLoadedCellsForPosition(pos: Vec3, velocity: Vec3): string[] {
-  // Prefetch next cells using velocity + road connections (including both branches at the fork)
-  const active = findNearestCell(pos);
-  const loaded = new Set<string>([active.id]);
-  for (const n of active.neighbors) {
-    loaded.add(n);
-  }
-  const ahead = { x: pos.x + velocity.x * 2.5, y: 0, z: pos.z + velocity.z * 2.5 };
-  const predicted = findNearestCell(ahead);
-  loaded.add(predicted.id);
-  for (const n of predicted.neighbors) {
-    loaded.add(n);
-  }
-  // Always keep naaz & pharmacy resident as low-detail/critical anchor
-  loaded.add("naaz");
-  loaded.add("pharmacy");
-  return Array.from(loaded);
-}
-
-export function isPositionOnRoad(pos: Vec3): { onRoad: boolean; kind: RoadSegment["kind"] | "offroad"; route: "market" | "forest" | "shared" | "none" } {
-  for (const r of NOORABAD_ROADS) {
-    const abx = r.b.x - r.a.x;
-    const abz = r.b.z - r.a.z;
-    const ab2 = abx * abx + abz * abz;
-    if (ab2 < 1e-6) continue;
-    const t = Math.max(0, Math.min(1, ((pos.x - r.a.x) * abx + (pos.z - r.a.z) * abz) / ab2));
-    const px = r.a.x + abx * t;
-    const pz = r.a.z + abz * t;
-    const d = Math.hypot(pos.x - px, pos.z - pz);
-    if (d <= r.width * 0.55) {
-      return { onRoad: true, kind: r.kind, route: r.route ?? "shared" };
-    }
-  }
-  return { onRoad: false, kind: "offroad", route: "none" };
 }

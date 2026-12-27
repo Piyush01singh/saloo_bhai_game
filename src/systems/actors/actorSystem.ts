@@ -70,14 +70,13 @@ export function isProtectedEntity(actor: ActorState): boolean {
  */
 export function guardDamageAllowed(
   state: SimCoreState,
-  actor: ActorState,
-  source: "vehicle" | "firearm"
+  actor: ActorState
 ): boolean {
   if (isProtectedEntity(actor)) {
     state.events.push({
       type: "ChildProtectionBlocked",
       entityId: actor.id,
-      reason: source
+      reason: "vehicle"
     });
     return false;
   }
@@ -171,7 +170,6 @@ export function tryBoardJeep(state: SimCoreState): boolean {
     state.jeep.seats.rear_left = others[1];
   }
   state.playerOnFoot = false;
-  state.firearmEquipped = false; // Automatically stowed in vehicle
   state.jeep.handbrake = 0; // Release parking brake so driving responds immediately
   syncSeatedActors(state);
   return true;
@@ -212,7 +210,7 @@ function clearVehicles(pos: Vec3, state: SimCoreState): Vec3 {
     if (hit.hit) out = { x: p.x + hit.x * c + hit.z * s, y: out.y, z: p.z - hit.x * s + hit.z * c };
   };
   for (const t of state.traffic) solid(t.position, t.yaw, t.width / 2, t.length / 2);
-  for (const u of state.pursuit.units) if (u.active && u.kind === "jeep") solid(u.position, u.yaw, 0.95, 1.95);
+  for (const u of [...state.pursuit.units, ...state.gang.units]) if (u.active && u.kind === "jeep") solid(u.position, u.yaw, 0.95, 1.95);
   return out;
 }
 
@@ -255,7 +253,9 @@ export function tryExitJeep(
   return true;
 }
 
-const DODGE_SPEED = 5.2;
+/** People notice late and are not athletes: easy to miss at town speed, easy to hit when racing. */
+const DODGE_SPEED = 3.4;
+const DODGE_NOTICE_SEC = 0.45;
 
 function approach(value: number, goal: number, step: number): number {
   return value + clamp(goal - value, -step, step);
@@ -292,7 +292,7 @@ function jumpClear(
   const t = Math.max(0, ahead - 2) / speed;
   const bend = 0.5 * (jeep.angularVel ?? 0) * dir * t * Math.max(0, ahead);
   const miss = side - bend;
-  if (ahead < -1.5 || ahead > 5 + speed * 1.1 || Math.abs(miss) > 2.1) return false;
+  if (ahead < -1.5 || ahead > 4 + speed * DODGE_NOTICE_SEC || Math.abs(miss) > 2.1) return false;
 
   const away = miss >= 0 ? 1 : -1;
   let next: Vec3 = {

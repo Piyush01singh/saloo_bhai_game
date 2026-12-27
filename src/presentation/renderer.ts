@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { JEEP_SEAT_OFFSETS } from "../systems/actors";
 import { GpuTimer } from "../platform/gpuTimer";
-import type { SceneDef, QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
+import type { QualityTier, SimulationSnapshot } from "../contracts";
 import { jeepObstructsView } from "../systems/actors";
 import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
 import { GltfCastLibrary, selectCastModelForActor, updateGltfHumanRig, type GltfHumanRig } from "./gltfCast";
@@ -13,6 +13,7 @@ import { LampLightPool } from "./gfx/lamps";
 import { MENU_SPOT, MenuStage } from "./gfx/menu";
 import { VehicleFxPool } from "./gfx/vehicleKit";
 import { PostPipeline } from "./gfx/post";
+import { CoinRenderer } from "./gfx/coins";
 import { PropRenderer } from "./gfx/props";
 import { GroundReflection } from "./gfx/reflection";
 import { buildSkyEnvironment, createSkyDome, createSkyline, MOON_DIR } from "./gfx/sky";
@@ -20,7 +21,6 @@ import { loadSurfaceTextures, worldUniforms } from "./gfx/surfaces";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
   buildJeepVisual,
-  setJeepVisualPaint,
   buildPursuitUnitMesh,
   buildTrafficMesh,
   buildWildlifeMesh,
@@ -28,7 +28,7 @@ import {
   type JeepVisual
 } from "./vehicleBuilder";
 
-export class NoorabadRenderer implements RendererPort {
+export class NoorabadRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -47,6 +47,7 @@ export class NoorabadRenderer implements RendererPort {
   private skyline = createSkyline();
   private lampPool: LampLightPool;
   private propRenderer = new PropRenderer();
+  private coinRenderer = new CoinRenderer();
   private vehicleFx = new VehicleFxPool();
   private menu: MenuStage;
   private menuDriver: GltfHumanRig | null = null;
@@ -76,10 +77,7 @@ export class NoorabadRenderer implements RendererPort {
   private currentTier: QualityTier = "medium";
   private reducedShake = false;
   private unsupported = false;
-  private shot: SceneDef["cameraPreset"] | undefined;
-  private sceneTime = 0;
   private lastFrameTime = 0;
-  private speaker = "";
   private pendingRigs = new Map<string, ReturnType<typeof selectCastModelForActor>>();
   private moonLight: THREE.DirectionalLight;
   private lastView = "";
@@ -93,7 +91,6 @@ export class NoorabadRenderer implements RendererPort {
   private wheel10World = new THREE.Vector3();
   private wheel2World = new THREE.Vector3();
   private seatWorld = new THREE.Vector3();
-  private mirrorWorld = new THREE.Vector3();
 
   setPhysicsBackend(backend: "rapier" | "fallback"): void {
     this.physicsBackend = backend;
@@ -109,12 +106,6 @@ export class NoorabadRenderer implements RendererPort {
         this.upgradeQueue.add(id);
       }
     });
-  }
-
-  setShot(scene: SceneDef | null, elapsed: number, speaker = ""): void {
-    this.shot = scene?.cameraPreset;
-    this.sceneTime = elapsed;
-    this.speaker = speaker;
   }
 
   constructor() {
@@ -149,7 +140,7 @@ export class NoorabadRenderer implements RendererPort {
     this.lampPool = new LampLightPool(this.env.lamps);
     this.menu = new MenuStage();
     this.scene.add(this.env.root, this.sky, this.skyline, ...this.lampPool.lights);
-    this.dynamicGroup.add(this.propRenderer.group, this.vehicleFx.group);
+    this.dynamicGroup.add(this.propRenderer.group, this.coinRenderer.mesh, this.vehicleFx.group);
     this.scene.add(this.actorGroup, this.dynamicGroup, this.menu.group);
     this.scene.add(this.fx.group, this.contactShadows);
 
@@ -196,7 +187,7 @@ export class NoorabadRenderer implements RendererPort {
     // Vehicles that only appear later share these programs.
     const sample = buildPursuitUnitMesh({
       id: "prewarm", service: "police", kind: "jeep", position: { x: 0, y: 0, z: 0 }, yaw: 0, speed: 0, isObserver: false,
-      sightRange: 0, sightHalfAngleRad: 0, canSeePlayer: false, arrestProgress: 0, cellId: "naaz", active: true
+      sightRange: 0, sightHalfAngleRad: 0, canSeePlayer: false, arrestProgress: 0, active: true
     });
     this.scene.add(sample);
     // Programs depend on the render target's colour space, so compile against the real one.
@@ -231,11 +222,6 @@ export class NoorabadRenderer implements RendererPort {
     if (this.container) this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
   }
 
-  /** Garage paint for the player's jeep; null restores the factory red. */
-  setJeepPaint(hex: string | null): void {
-    setJeepVisualPaint(this.jeepVis, hex);
-  }
-
   addOrbitDelta(dx: number, dy: number): void {
     this.orbitYaw = Math.max(-1.4, Math.min(1.4, this.orbitYaw - dx * 0.005));
     this.orbitPitch = Math.max(0.08, Math.min(0.85, this.orbitPitch + dy * 0.004));
@@ -265,20 +251,7 @@ export class NoorabadRenderer implements RendererPort {
     const dt = THREE.MathUtils.clamp(timeSec - this.lastFrameTime, 0, 0.1);
     this.lastFrameTime = timeSec;
 
-    const t = this.sceneTime;
-    const opening = this.shot === "cinema_screen_blank";
-    const bridge = opening && t < 4.2;
-    const cut = this.shot === "film_match_cut";
-    const insert = cut && t >= 3.2 && t < 7.2;
-    const occupantView = cut || this.shot === "river_confession";
-    const film = bridge || insert || (this.shot === "b2_screening_full" && t > 4 && t < 14);
-    const filmX = 115 - t*5;
-    const view = bridge ? "bridge" : opening ? t < 7 ? "screen" : "jeep" :
-      insert ? "insert" : this.shot ?? snapshot.cameraMode;
-    if (this.lastView !== view) {
-      this.renderer.domElement.style.filter = film ? "grayscale(1) sepia(.24) contrast(1.16)" : "";
-    }
-
+    const view = snapshot.cameraMode;
     const profT0 = performance.now();
     // Update hero jeep & compute live world-space IK rim targets (10 o'clock & 2 o'clock on steering wheel!)
     updateJeepVisual(this.jeepVis, snapshot.jeep, timeSec);
@@ -288,14 +261,6 @@ export class NoorabadRenderer implements RendererPort {
       this.fx.impact(event.position.x, event.position.y + 0.7, event.position.z, event.strength, event.with !== "prop");
     }
 
-    if (bridge) {
-      this.jeepVis.root.position.set(filmX, 0, -86);
-      this.jeepVis.root.rotation.y = -Math.PI / 2;
-    }
-    if (cut) {
-      this.jeepVis.mirror.rotation.z = 0.24 * Math.max(0, 1 - (t % 3.2) * 1.6);
-      if (insert && t > 5.65) this.jeepVis.dashPanel.rotation.x = Math.min(1.3, (t - 5.65) * 4);
-    }
     this.jeepVis.root.updateMatrixWorld(true);
     // Steering wheel TorusGeometry lies in its local XY plane (radius 0.18).
     // In jeep-local coords: +X is left (10 o'clock), -X is right (2 o'clock), +Y is top!
@@ -303,7 +268,6 @@ export class NoorabadRenderer implements RendererPort {
     this.wheel2World.set(-0.156, 0.09, 0);
     this.jeepVis.steeringWheel.localToWorld(this.wheel10World);
     this.jeepVis.steeringWheel.localToWorld(this.wheel2World);
-    this.jeepVis.mirror.getWorldPosition(this.mirrorWorld);
 
     // Sync actors (leads always prioritized as GLBs with zero procedural swap; close sidewalk walkers readable!)
     const activeActorIds = new Set<string>();
@@ -381,9 +345,7 @@ export class NoorabadRenderer implements RendererPort {
         this.humanRigs.set(actor.id, rig);
         this.actorGroup.add(rig.root);
       }
-      const driver = actor.seat === "driver" || actor.id === "lead.kabir" && bridge;
-      rig.root.visible = (!bridge && !insert) || driver;
-      if (!rig.root.visible) continue;
+      rig.root.visible = true;
       if ("isGltf" in rig) {
         visibleCast++;
         if (actor.injured && !actor.protected && actor.impactTime !== undefined) {
@@ -394,7 +356,7 @@ export class NoorabadRenderer implements RendererPort {
         } else if (!actor.injured) {
           this.seenInjuredEntities.delete(actor.id);
         }
-        if (!bridge && actor.pose !== "sit" && this.contactShadows.count < this.contactShadows.instanceMatrix.count) {
+        if (actor.pose !== "sit" && this.contactShadows.count < this.contactShadows.instanceMatrix.count) {
           const pos = actor.position;
           this.contactMatrix.makeTranslation(pos.x, Math.max(0.059, pos.y + 0.008), pos.z);
           this.contactShadows.setMatrixAt(this.contactShadows.count++, this.contactMatrix);
@@ -407,48 +369,23 @@ export class NoorabadRenderer implements RendererPort {
         if (distance > 12 && snapshot.tick % 2) continue;
       }
       let effectiveActor = actor;
-      const seated = bridge || (actor.pose === "sit" && actor.inVehicle);
+      const seated = actor.pose === "sit" && actor.inVehicle;
       if (seated) {
         // Seats are fixed in the jeep's own frame, so riders follow suspension, pitch and roll.
-        const seat = bridge ? "driver" : actor.seat ?? "driver";
+        const seat = actor.seat ?? "driver";
         const offset = JEEP_SEAT_OFFSETS[seat];
         this.seatWorld.set(offset.x, offset.y, offset.z);
         this.jeepVis.chassis.localToWorld(this.seatWorld);
-        effectiveActor = { ...actor, position: this.seatWorld, pose: "sit", seat, yaw: bridge ? -Math.PI / 2 : actor.yaw };
+        effectiveActor = { ...actor, position: this.seatWorld, pose: "sit", seat };
       }
       if ("isGltf" in rig) {
-        let mirrorBlend = 0;
-        let tapOffset = 0;
-        let wink = 0;
-        if (cut && driver && t < 6.4) {
-          const phase = t % 3.2;
-          mirrorBlend = Math.min(1, phase * 3, Math.max(0, (1.3 - phase) * 3));
-          for (const beat of [2.15, 2.55]) {
-            tapOffset = Math.max(tapOffset, 0.07 * Math.max(0, 1 - Math.abs(phase - beat) * 6));
-          }
-          wink = Math.min(1, Math.max(0, (0.20 - Math.abs(phase - 1.26)) / 0.09));
-        }
         updateGltfHumanRig(rig, effectiveActor, timeSec, {
           wheelLeftWorld: this.wheel10World,
           wheelRightWorld: this.wheel2World,
-          mirrorWorld: this.mirrorWorld,
-          mirrorBlend,
-          tapOffset,
-          wink,
-          speaking: actor.role === "lead" && this.speaker === actor.name,
           rootQuat: seated ? this.jeepVis.chassis.getWorldQuaternion(this.jeepQuat) : undefined
         });
       } else {
         updateHumanRig(rig, effectiveActor, timeSec);
-        if (cut && driver && t < 6.4) {
-          const phase = t % 3.2;
-          const reach = Math.min(1, phase * 3, Math.max(0, (1.3 - phase) * 3));
-          rig.leftArm.rotation.x -= 1.43 * reach;
-          rig.leftArm.rotation.z = 0.86 * reach;
-          rig.head.rotation.y = 0.27 * Math.sin(phase * 1.6);
-          if (phase > 1.1 && phase < 1.43 && rig.rightEye) rig.rightEye.visible = true;
-          for (const beat of [2.15, 2.55]) rig.rightArm.rotation.x -= 0.32 * Math.max(0, 1 - Math.abs(phase - beat) * 6);
-        }
       }
     }
     const profActorsDone = performance.now();
@@ -567,7 +504,7 @@ export class NoorabadRenderer implements RendererPort {
 
     // Sync pursuit units
     const activeUnitIds = new Set<string>();
-    for (const u of snapshot.pursuit.units) {
+    for (const u of [...snapshot.pursuit.units, ...snapshot.gang.units]) {
       if (!u.active) continue;
       activeUnitIds.add(u.id);
       let mesh = this.pursuitMeshes.get(u.id);
@@ -614,12 +551,14 @@ export class NoorabadRenderer implements RendererPort {
     }
 
     this.propRenderer.update(snapshot.props);
+    {
+      const at = snapshot.playerOnFoot ? snapshot.playerTransform.position : snapshot.jeep.position;
+      this.coinRenderer.update(snapshot.coins, timeSec, at.x, at.z);
+    }
 
     // Ambient rotating props
     this.env.ceilingFan.rotation.y = timeSec * 1.4;
     this.env.peacockVane.rotation.y = Math.sin(timeSec * 0.25) * 0.22;
-    this.env.updateCinemaScreen(snapshot.cinemaScreenState);
-    this.env.updateNaazLetters(snapshot.naazLettersLit);
 
     // Camera modes
     const jeep = snapshot.jeep;
@@ -629,43 +568,7 @@ export class NoorabadRenderer implements RendererPort {
     const desiredTarget = this.desiredTarget;
     let chasing = false;
 
-    if (bridge) {
-      desiredPos.set(80+t*1.6,1.38,-87.6);
-      desiredTarget.set(filmX,1,-86);
-    } else if (opening && t < 7) {
-      desiredPos.set(0,1.9,2-t*.45);
-      desiredTarget.set(0,3.6,-12);
-    } else if (opening || this.shot === "naaz_lights_out" || (this.shot === "b2_screening_full" && t >= 14)) {
-      desiredPos.set(-4,1.55,21);
-      desiredTarget.set(0,3.55,5);
-    } else if (this.shot === "balcony_reveal") {
-      desiredPos.set(93,7.4,-101);
-      desiredTarget.set(90,1.6,-86);
-    } else if (occupantView || snapshot.cameraMode === "occupants" && !snapshot.playerOnFoot) {
-      // Front-facing view of occupants (Kabir, Meera, mirror & dashboard seam!)
-      desiredPos.set(
-        jeep.position.x + Math.sin(jeep.yaw) * 1.94,
-        1.46 + jeep.suspensionY,
-        jeep.position.z + Math.cos(jeep.yaw) * 1.94
-      );
-      desiredTarget.set(
-        jeep.position.x + Math.sin(jeep.yaw) * -0.1,
-        1.54 + jeep.suspensionY,
-        jeep.position.z + Math.cos(jeep.yaw) * -0.1
-      );
-    } else if (snapshot.cameraMode === "viewfinder") {
-      // Meera's viewfinder over-shoulder / elevated framing
-      desiredPos.set(
-        focus.x + Math.sin(yaw) * 0.65,
-        1.58,
-        focus.z + Math.cos(yaw) * 0.65
-      );
-      desiredTarget.set(
-        focus.x + Math.sin(yaw + this.orbitYaw) * 18,
-        1.7 + (this.orbitPitch - 0.28) * 10,
-        focus.z + Math.cos(yaw + this.orbitYaw) * 18
-      );
-    } else if (snapshot.playerOnFoot || snapshot.cameraMode === "foot") {
+    if (snapshot.playerOnFoot || snapshot.cameraMode === "foot") {
       const dist = 4.6;
       const camYaw = yaw + this.orbitYaw;
       desiredPos.set(
@@ -697,7 +600,7 @@ export class NoorabadRenderer implements RendererPort {
     this.lastCamPos.lerp(desiredPos, chasing ? 1 - Math.pow(0.78, dt * 60) : follow);
     this.lastCamTarget.lerp(desiredTarget, follow);
     this.camera.position.copy(this.lastCamPos);
-    // Keep a clear line to the jeep. Scripted shots are placed by hand.
+    // Keep a clear line to the player.
     if (chasing || snapshot.playerOnFoot) this.avoidWalls(focus.x, focus.z, dt);
     // Ride up over any vehicle that has tucked in between the lens and the jeep.
     let blocked = 0;
@@ -707,7 +610,7 @@ export class NoorabadRenderer implements RendererPort {
       const dx = jeep.position.x - ax;
       const dz = jeep.position.z - az;
       const span = dx * dx + dz * dz || 1;
-      for (const list of [snapshot.pursuit.units, snapshot.traffic]) {
+      for (const list of [snapshot.pursuit.units, snapshot.gang.units, snapshot.traffic]) {
         for (const v of list) {
           const t = THREE.MathUtils.clamp(((v.position.x - ax) * dx + (v.position.z - az) * dz) / span, 0, 1);
           if (t > 0.72) continue;
@@ -723,13 +626,8 @@ export class NoorabadRenderer implements RendererPort {
     this.rig.shake(this.camera, jeep, timeSec, this.reducedShake);
 
     // Distance-cull far static district prop groups (collisions/raycasts remain authoritative in world data!)
-    if (this.shot !== "balcony_reveal" && !bridge) {
-      for (const cg of this.env.cullGroups) {
-        const d = Math.hypot(focus.x - cg.centerX, focus.z - cg.centerZ);
-        cg.group.visible = d <= cg.radius;
-      }
-    } else {
-      for (const cg of this.env.cullGroups) cg.group.visible = true;
+    for (const cg of this.env.cullGroups) {
+      cg.group.visible = Math.hypot(focus.x - cg.centerX, focus.z - cg.centerZ) <= cg.radius;
     }
 
     this.fx.update(dt, this.camera.position, snapshot.rainIntensity, {
@@ -744,7 +642,7 @@ export class NoorabadRenderer implements RendererPort {
     this.lampPool.update(focus.x, focus.z, dt);
     this.drawFrame(timeSec, snapshot.rainIntensity, focus, this.rig.blur, 0, profT0, profActorsDone);
 
-    const pursuitVehicles = snapshot.pursuit.units.filter((u) => u.active && u.kind === "jeep").length;
+    const pursuitVehicles = [...snapshot.pursuit.units, ...snapshot.gang.units].filter((u) => u.active && u.kind === "jeep").length;
     // Lightweight stats hook for real profiling/verification
     (window as unknown as Record<string, unknown>).__REEL_RUN_STATS__ = {
       drawCalls: this.renderer.info.render.calls,
@@ -872,14 +770,13 @@ export class NoorabadRenderer implements RendererPort {
       this.menu.group.visible = true;
       this.actorGroup.visible = this.dynamicGroup.visible = this.contactShadows.visible = false;
       for (const cg of this.env.cullGroups) cg.group.visible = true;
-      this.renderer.domElement.style.filter = "";
       this.camera.fov = 46;
       this.camera.updateProjectionMatrix();
     }
-    // Keep the jeep in the right half; the left stays calm for the title and buttons.
+    // Centre stage, a little below the middle: the logo sits above the jeep and PLAY below it.
     const w = this.post.target.width;
     const h = this.post.target.height;
-    this.camera.setViewOffset(w, h, -w * (this.camera.aspect > 1.1 ? 0.2 : 0), 0, w, h);
+    this.camera.setViewOffset(w, h, 0, -h * 0.03, w, h);
 
     updateJeepVisual(this.jeepVis, {
       plate: "NB 04 2711",

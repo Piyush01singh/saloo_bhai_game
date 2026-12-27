@@ -1,5 +1,4 @@
-import { voiceOutput } from "./voicePlayer";
-import type { AudioPort, SettingsDTO, SimulationSnapshot } from "../contracts";
+import type { SettingsDTO, SimulationSnapshot } from "../contracts";
 
 const LOOPS = ["engine", "skid", "siren", "rain"] as const;
 const SHOTS = ["horn", "start", "door", "crash_a", "crash_b", "crash_big", "glass", "wood_a", "wood_b", "tin"] as const;
@@ -14,7 +13,7 @@ const ENGINE_LOOP_RPM = 1850;
  * Procedural Web Audio synthesizer — keeps audio completely offline (zero large downloads),
  * synchronized with pause/tab suspension, and responsive to rain, engine RPM, and interactions.
  */
-export class ProceduralAudio implements AudioPort {
+export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
@@ -30,28 +29,29 @@ export class ProceduralAudio implements AudioPort {
   private skidFilter: BiquadFilterNode | null = null;
   private nitroGain: GainNode | null = null;
   private lastCrash = -1;
+  private lastCoin = -9;
+  private coinStep = 0;
+  private nextBeat = 0;
+  private beat = 0;
   private loops = new Map<LoopName, { source: AudioBufferSourceNode; gain: GainNode }>();
   private shots = new Map<ShotName, AudioBuffer>();
   private noise: AudioBuffer | null = null;
   private lastStep = 0;
   private masterLevel = 0.7;
-  private ambienceLevel = 0.6;
   private unlocked = false;
   private paused = false;
   private disposed = false;
 
   get running(): boolean { return this.ctx?.state === "running"; }
 
-  setLevels(settings: Pick<SettingsDTO, "volumeMaster" | "volumeAmbience">): void {
-    this.masterLevel = Math.min(1, Math.max(0, settings.volumeMaster));
-    this.ambienceLevel = Math.min(1, Math.max(0, settings.volumeAmbience));
+  setLevels(settings: Pick<SettingsDTO, "volume">): void {
+    this.masterLevel = Math.min(1, Math.max(0, settings.volume));
     if (!this.ctx) return;
     if (this.masterGain && (this.paused || !this.masterLevel)) {
       this.masterGain.gain.setValueAtTime(0, this.ctx.currentTime);
     } else {
       this.masterGain?.gain.setTargetAtTime(this.masterLevel, this.ctx.currentTime, 0.02);
     }
-    this.ambience?.gain.setTargetAtTime(this.ambienceLevel, this.ctx.currentTime, 0.02);
   }
 
   // Call directly from a gesture. A graph may exist while its context is interrupted.
@@ -74,15 +74,9 @@ export class ProceduralAudio implements AudioPort {
       limiter.knee.value = 5;
       limiter.ratio.value = 12;
       limiter.connect(ctx.destination);
-      // Everything except voices passes the duck stage, so speech stays clear over engine and siren.
-      const duck = ctx.createGain();
-      duck.gain.value = 1;
-      master.connect(duck).connect(limiter);
-      voiceOutput.ctx = ctx;
-      voiceOutput.out = limiter;
-      voiceOutput.duck = (on) => duck.gain.setTargetAtTime(on ? 0.42 : 1, ctx.currentTime, on ? 0.05 : 0.25);
+      master.connect(limiter);
       this.ambience = ctx.createGain();
-      this.ambience.gain.value = this.ambienceLevel;
+      this.ambience.gain.value = 0.6;
       this.ambience.connect(master);
       this.masterGain = master;
 
@@ -226,20 +220,17 @@ export class ProceduralAudio implements AudioPort {
     return true;
   }
 
-  /** With keepVoices the world fades out but speech can still be heard, for lines over a result card. */
-  setPaused(paused: boolean, keepVoices = false): void {
+  /** A soft stop lets the crash ring out under the result card instead of cutting dead. */
+  setPaused(paused: boolean, soft = false): void {
     this.paused = paused;
     if (!this.ctx || !this.masterGain) return;
     const ctx = this.ctx;
-    if (paused && keepVoices) this.masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.18);
+    if (paused && soft) this.masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.18);
     else if (paused || !this.masterLevel) this.masterGain.gain.setValueAtTime(0, ctx.currentTime);
     else this.masterGain.gain.setTargetAtTime(this.masterLevel, ctx.currentTime, 0.03);
-    if (paused && !keepVoices) {
-      void ctx.suspend().catch(() => undefined);
-    } else {
-      // Also queue resume if suspend() is still pending during a fast toggle.
-      void ctx.resume().catch(() => undefined);
-    }
+    if (paused && !soft) void ctx.suspend().catch(() => undefined);
+    // Also queue resume if suspend() is still pending during a fast toggle.
+    else void ctx.resume().catch(() => undefined);
   }
 
   update(snapshot: SimulationSnapshot, menu = false): void {
@@ -263,6 +254,8 @@ export class ProceduralAudio implements AudioPort {
       for (const e of snapshot.lastEvents ?? []) {
         if (e.type === "VehicleImpact") this.crash(e.strength, e.with === "prop");
         else if (e.type === "NearMiss") this.whoosh();
+        else if (e.type === "Coin") this.coin();
+        else if (e.type === "GangStarted") this.gangSting();
       }
     }
     this.engineFilter?.frequency.setTargetAtTime(280 + 480 * jeep.throttle + speed * 180, now, 0.08);
@@ -283,6 +276,9 @@ export class ProceduralAudio implements AudioPort {
     this.siren?.frequency.setTargetAtTime(800 + 230 * Math.sin(now * 5), now, 0.04);
     const siren = this.loopLevel("siren", 0.34 / (1 + (distance / 15) ** 1.4), now, 0.15);
     this.sirenGain?.gain.setTargetAtTime(siren ? 0 : 0.12 / (1 + distance / 17), now, 0.15);
+
+    if (!menu && snapshot.gang.active) this.gangTheme(now);
+    else this.nextBeat = 0;
 
     if (menu || !snapshot.playerOnFoot) return;
     const pace = Math.hypot(snapshot.playerVelocity.x, snapshot.playerVelocity.z);
@@ -335,6 +331,40 @@ export class ProceduralAudio implements AudioPort {
     this.burst("bandpass", 420, 1900, 0.75, 0.32);
   }
 
+  /** Rising notes while coins come in quick succession. */
+  private coin(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.coinStep = now - this.lastCoin < 0.9 ? Math.min(7, this.coinStep + 1) : 0;
+    this.lastCoin = now;
+    const note = 988 * 2 ** ([0, 2, 4, 5, 7, 9, 11, 12][this.coinStep] / 12);
+    this.tone(note, 0.09, "square", 0.05);
+    this.tone(note * 1.335, 0.2, "sine", 0.13, 0.06);
+  }
+
+  private gangSting(): void {
+    for (const [i, f] of [73.4, 77.8, 69.3].entries()) this.tone(f, 0.7, "sawtooth", 0.2, i * 0.24);
+    this.burst("lowpass", 900, 80, 0.8, 0.7);
+  }
+
+  /** The don's theme: a low plucked riff over dhol-like hits, scheduled a little ahead of the clock. */
+  private gangTheme(now: number): void {
+    const step = 0.165;
+    if (this.nextBeat < now - 0.5) {
+      this.nextBeat = now + 0.9;
+      this.beat = 0;
+    }
+    while (this.nextBeat < now + 0.12) {
+      const at = this.nextBeat - now;
+      const i = this.beat++ % 16;
+      const semis = [0, -1, 0, 3, 0, -1, 1, -1, 0, -1, 0, 5, 4, 1, 0, -1][i];
+      this.tone(110 * 2 ** (semis / 12), 0.15, "sawtooth", i % 4 === 0 ? 0.11 : 0.07, at);
+      if ([0, 3, 6, 8, 11, 14].includes(i)) this.tone(i % 8 === 0 ? 62 : 82, 0.2, "sine", 0.34, at);
+      if (i % 4 === 2) this.burst("highpass", 3800, 2600, 0.1, 0.06, at);
+      this.nextBeat += step;
+    }
+  }
+
   private footstep(wet: number): void {
     if (!this.ctx || !this.noise || !this.masterGain) return;
     const ctx = this.ctx, now = ctx.currentTime;
@@ -351,9 +381,9 @@ export class ProceduralAudio implements AudioPort {
     this.tone(95 + Math.random() * 18, 0.1, "sine", 0.21);
   }
 
-  private tone(freq: number, dur: number, type: OscillatorType = "triangle", gainAmt = 0.22): void {
+  private tone(freq: number, dur: number, type: OscillatorType = "triangle", gainAmt = 0.22, delay = 0): void {
     if (!this.unlocked || !this.ctx || !this.masterGain || this.paused) return;
-    const now = this.ctx.currentTime;
+    const now = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
@@ -372,41 +402,15 @@ export class ProceduralAudio implements AudioPort {
     this.tone(494, short ? 0.22 : 0.5, "sawtooth", 0.08);
   }
 
-  playTap(): void {
-    this.tone(240, 0.07, "triangle", 0.32);
-    this.tone(110, 0.09, "sine", 0.25);
-  }
-
   playLatch(): void {
     this.tone(560, 0.06, "square", 0.14);
     setTimeout(() => this.tone(280, 0.09, "triangle", 0.2), 55);
-  }
-
-  playShutter(): void {
-    this.tone(1200, 0.04, "square", 0.1);
-  }
-
-  playMirrorDetent(): void {
-    this.tone(720, 0.05, "triangle", 0.16);
-  }
-
-  playProjectorStart(): void {
-    this.tone(160, 0.35, "sawtooth", 0.09);
-  }
-
-  playStarterClick(): void {
-    this.tone(880, 0.035, "square", 0.18);
   }
 
   playEngineStart(): void {
     if (this.shot("start", 0.6)) return;
     this.tone(90, 0.4, "sawtooth", 0.16);
     setTimeout(() => this.tone(130, 0.28, "sawtooth", 0.1), 160);
-  }
-
-  playSpanner(): void {
-    this.tone(1420, 0.12, "sine", 0.14);
-    setTimeout(() => this.tone(1180, 0.1, "sine", 0.1), 70);
   }
 
   dispose(): void {
