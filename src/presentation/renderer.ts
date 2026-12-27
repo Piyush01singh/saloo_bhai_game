@@ -233,17 +233,17 @@ export class NoorabadRenderer implements RendererPort {
     this.jeepVis.steeringWheel.localToWorld(this.wheel2World);
     this.jeepVis.mirror.getWorldPosition(this.mirrorWorld);
 
-    // Sync actors (leads always active; stagger GLB rig creation to 1/frame to eliminate shader-compile stalls!)
+    // Sync actors (leads always prioritized as GLBs with zero procedural swap; close sidewalk walkers readable!)
     const activeActorIds = new Set<string>();
     let visibleCast = 0;
     let visibleExtras = 0;
     let gltfCreatedThisFrame = 0;
     this.contactShadows.count = 0;
-    const maxDistance = this.currentTier === "low" ? 24 : this.currentTier === "medium" ? 36 : 48;
-    const maxVisibleExtras = this.currentTier === "low" ? 4 : this.currentTier === "medium" ? 6 : 8;
+    const maxDistance = this.currentTier === "low" ? 22 : this.currentTier === "medium" ? 32 : 48;
+    const maxVisibleExtras = this.currentTier === "low" ? 3 : this.currentTier === "medium" ? 5 : 8;
     this.camera.getWorldDirection(this.camFwd);
 
-    // Pre-sort actor references by distance to camera so nearest walkers always claim visible slots
+    // Pre-sort actor references by distance to camera so leads and nearest walkers always claim visible slots
     const sortedActors = snapshot.actors.slice().sort((a, b) => {
       if (a.role === "lead" && b.role !== "lead") return -1;
       if (b.role === "lead" && a.role !== "lead") return 1;
@@ -270,17 +270,23 @@ export class NoorabadRenderer implements RendererPort {
         visibleExtras++;
       }
 
-      // Stagger fallback->GLB upgrades to at most 1 per frame so shader/texture uploads never bunch into a multi-second hitch
+      // Stagger fallback->GLB upgrades to at most 1 per frame, clearing queue ONLY after upgrade succeeds!
       if (rig && this.upgradeQueue.has(actor.id) && gltfCreatedThisFrame < 1) {
-        this.upgradeQueue.delete(actor.id);
-        this.pendingRigs.delete(actor.id);
-        const upgraded = this.castLib.instantiate(actor);
-        if (upgraded) {
-          this.scene.remove(rig.root);
-          rig = upgraded;
-          this.humanRigs.set(actor.id, rig);
-          this.scene.add(rig.root);
-          gltfCreatedThisFrame++;
+        const upKey = selectCastModelForActor(actor);
+        if (upKey && this.castLib.hasModel(upKey)) {
+          const upgraded = this.castLib.instantiate(actor);
+          if (upgraded) {
+            this.upgradeQueue.delete(actor.id);
+            this.pendingRigs.delete(actor.id);
+            this.scene.remove(rig.root);
+            rig = upgraded;
+            this.humanRigs.set(actor.id, rig);
+            this.scene.add(rig.root);
+            gltfCreatedThisFrame++;
+          }
+        } else if (upKey && this.castLib.isFailed(upKey)) {
+          this.upgradeQueue.delete(actor.id);
+          this.pendingRigs.delete(actor.id);
         }
       }
 
@@ -294,14 +300,10 @@ export class NoorabadRenderer implements RendererPort {
             gltfCreatedThisFrame++;
           }
         }
-        // Only build the multi-mesh procedural fallback immediately for leads or sleeping/child rigs.
-        // Non-lead walkers wait 1-3 frames for their compact 1-mesh GLB instead of creating ~25 draw calls each!
-        if (!rig && (actor.role === "lead" || !key)) {
+        // Only spawn procedural fallback for non-GLB actors (children/sleepers) or confirmed download failure.
+        // Avoids visible procedural-to-GLB lead swap and ~25-mesh fallback draw-call spikes!
+        if (!rig && (!key || this.castLib.isFailed(key))) {
           rig = buildHumanRig(actor);
-          if (key) {
-            this.pendingRigs.set(actor.id, key);
-            this.upgradeQueue.add(actor.id);
-          }
         }
         if (!rig) continue;
         this.humanRigs.set(actor.id, rig);
@@ -320,6 +322,7 @@ export class NoorabadRenderer implements RendererPort {
       }
       // Throttle distant non-lead animation updates while keeping close-ups & leads smooth every frame
       if (!newlyVisible && actor.role !== "lead") {
+        if (this.currentTier === "low" && distance > 12 && snapshot.tick % 3) continue;
         if (distance > 20 && snapshot.tick % 4) continue;
         if (distance > 14 && snapshot.tick % 2) continue;
       }

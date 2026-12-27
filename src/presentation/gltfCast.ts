@@ -190,10 +190,15 @@ function solveTwoBoneIK(
 export class GltfCastLibrary {
   private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private cache = new Map<CastModelKey, { gltf: GLTF; scanned: boolean }>();
+  private failed = new Set<CastModelKey>();
   private requests = new Map<string, Promise<GLTF>>();
 
   hasModel(key: CastModelKey): boolean {
     return this.cache.has(key);
+  }
+
+  isFailed(key: CastModelKey): boolean {
+    return this.failed.has(key);
   }
 
   private load(file: string): Promise<GLTF> {
@@ -213,6 +218,8 @@ export class GltfCastLibrary {
         try {
           this.cache.set(key, { gltf: await this.load(FALLBACK[model.fallback]), scanned: false });
         } catch {
+          this.failed.add(key);
+          onReady(key);
           return; // Keep the procedural rig if both files fail.
         }
       }
