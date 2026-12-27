@@ -47,8 +47,8 @@ function arrive(id: string) {
 }
 function getSix() {
   app.startChapter("naaz.forest");
-  step("blank");
-  app.completeActiveScene(true);
+  // Opening cutscene is skipped automatically so gameplay starts immediately on the plate step.
+  expect(app.activeScene).toBeNull();
   step("plate");
   // Opening plate check resolves inline without a blocking modal and boards directly!
   app.handleInteractAction();

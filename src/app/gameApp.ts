@@ -577,11 +577,16 @@ export class GameApp {
     if (preset.action === "scene" && preset.sceneId) {
       const scene = SCENES.find((s) => s.id === preset.sceneId) ?? null;
       if (scene) {
+        if (scene.cameraPreset === "cinema_screen_blank") {
+          // Skip the opening scene so clicking Start drops the player straight into gameplay.
+          this.state.cinemaScreenState = "blank";
+          this.activeScene = scene;
+          this.completeActiveScene(true);
+          return;
+        }
         this.activeScene = scene;
         this.sceneElapsedSec = 0;
-        if (scene.cameraPreset === "cinema_screen_blank") {
-          this.state.cinemaScreenState = "blank";
-        } else if (scene.cameraPreset === "film_match_cut") {
+        if (scene.cameraPreset === "film_match_cut") {
           this.state.cinemaScreenState = "film_dev_insert";
         } else if (scene.cameraPreset === "b2_screening_full") {
           this.state.cinemaScreenState = "b2_full";
