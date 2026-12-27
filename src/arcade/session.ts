@@ -156,7 +156,7 @@ export class ArcadeSession {
     if (dailyNewlyDone) reelsEarned += daily.reward;
     p.daily = { date: p.daily.date, progress: daily.progress, done: daily.done };
 
-    const newRecord = s.score > p.bestScore;
+    const newRecord = p.bestScore > 0 && s.score > p.bestScore;
     p.bestScore = Math.max(p.bestScore, s.score);
     p.bestDistanceM = Math.max(p.bestDistanceM, Math.floor(s.distanceM));
     p.reels += reelsEarned;

@@ -93,7 +93,7 @@ export function renderTitle(root: HTMLElement, app: GameApp, meta: AppMeta, chap
   const playButton = root.querySelector<HTMLButtonElement>("#quickChaseBtn")!;
   const soundButton = root.querySelector<HTMLButtonElement>("#menuSound")!;
   // With the 3D showroom the canvas is the hero; otherwise the painted poster is.
-  screen.classList.toggle("has-3d", "renderMenu" in app.renderer);
+  screen.classList.toggle("has-3d", "renderMenu" in app.renderer && Boolean(document.querySelector("#viewport canvas")));
   const paintArt = () => {
     const paint = PAINTS.find((p) => p.id === app.arcade.profile.paint);
     screen.style.setProperty("--paint", paint?.hex ?? PAINTS[0].hex);

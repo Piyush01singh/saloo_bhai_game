@@ -5,6 +5,7 @@ import { ArcadeSession, WAVE_BREAK_SEC, multiplierFor } from "../src/arcade/sess
 import { dailyChallenge, dateKey, missionAt, PAINTS } from "../src/arcade/missions";
 import { loadPrefs, loadProfile, saveProfile, type KeyValueStore } from "../src/arcade/profile";
 import { pickSpawnPoint } from "../src/arcade/spawn";
+import { nextHints } from "../src/arcade/hints";
 
 function memory(): KeyValueStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -127,7 +128,8 @@ describe("arcade session", () => {
     session.startRun();
     session.step(frame({ events: [escaped] }));
     const result = session.finish("busted")!;
-    expect(result.newRecord).toBe(true);
+    expect(result.newRecord).toBe(false);
+    expect(result.best).toBeGreaterThan(0);
     expect(result.best).toBe(result.score);
     expect(result.reelsEarned).toBeGreaterThan(0);
     expect(result.missions.filter((m) => m.done)).toHaveLength(1);
@@ -140,7 +142,9 @@ describe("arcade session", () => {
     expect(again.profile.missions.map((m) => m.index).sort()).toEqual([0, 1, 3]);
     again.startRun();
     expect(again.run!.multiplier).toBe(1.1);
-    expect(again.finish("quit")!.newRecord).toBe(false);
+    again.step(frame({ events: [{ type: "PursuitEnded", result: "escaped", tick: 2 }] }));
+    again.step(frame({ events: [{ type: "PursuitEnded", result: "escaped", tick: 3 }] }));
+    expect(again.finish("quit")!.newRecord).toBe(true);
   });
 
   it("carries total mission progress between runs", () => {
@@ -207,5 +211,21 @@ describe("arcade data", () => {
     expect(p.z).toBe(0);
     expect(p.x).toBeLessThan(30);
     expect(pickSpawnPoint([], { x: 0, z: 0 }, 0).z).toBeCloseTo(-24);
+  });
+});
+
+describe("first-run hints", () => {
+  const none = { gas: false, steer: false, drift: false, nitro: false };
+
+  it("teaches two controls at a time and drops each once used", () => {
+    expect(nextHints(none, { drivingSec: 0, hasNitro: true, autoAccelerate: false })).toEqual(["gas", "steer"]);
+    expect(nextHints({ ...none, gas: true, steer: true }, { drivingSec: 9, hasNitro: true, autoAccelerate: false }))
+      .toEqual(["drift", "nitro"]);
+    expect(nextHints({ gas: true, steer: true, drift: true, nitro: true }, { drivingSec: 9, hasNitro: true, autoAccelerate: false }))
+      .toEqual([]);
+  });
+
+  it("does not teach gas when it is automatic, or nitro when the jeep has none", () => {
+    expect(nextHints(none, { drivingSec: 9, hasNitro: false, autoAccelerate: true })).toEqual(["steer", "drift"]);
   });
 });

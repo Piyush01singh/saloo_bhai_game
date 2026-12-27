@@ -164,8 +164,9 @@
   border-radius: 6px;
   box-shadow: 0 7px 0 #a8461a, 0 0 0 3px #3a1206, 0 18px 40px rgba(255, 176, 40, 0.35);
   transition: translate 0.1s, box-shadow 0.1s, background 0.15s;
-  animation: beckon 1.8s ease-in-out infinite;
 }
+/* The pulse is a ring, not a scale: the button itself never moves under the pointer. */
+.play-btn::after { content: ""; position: absolute; inset: -3px; border-radius: 8px; border: 3px solid var(--gold); pointer-events: none; animation: beckon 1.8s ease-out infinite; }
 .title-screen .play-btn:hover { background: #ffd874; }
 .title-screen .play-btn:active { translate: 0 5px; box-shadow: 0 2px 0 #a8461a, 0 0 0 3px #3a1206; }
 .play-btn svg { grid-row: 1 / 3; width: clamp(30px, 6vh, 46px); height: clamp(30px, 6vh, 46px); }
@@ -271,7 +272,7 @@
 @keyframes idle { to { transform: translateY(3px); } }
 @keyframes slam { from { opacity: 0; scale: 1.25; } }
 @keyframes slide { from { opacity: 0; transform: translateX(-24px); } }
-@keyframes beckon { 50% { scale: 1.025; } }
+@keyframes beckon { from { opacity: 0.9; } 70%, to { opacity: 0; scale: 1.08 1.2; } }
 
 /* ---------- Portrait phones ---------- */
 @media (max-width: 700px) and (orientation: portrait) {
