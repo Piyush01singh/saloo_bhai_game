@@ -46,11 +46,17 @@ export class NoorabadRenderer implements RendererPort {
   private pendingRigs = new Map<string, ReturnType<typeof selectCastModelForActor>>();
   private moonLight: THREE.DirectionalLight;
   private lastView = "";
+  private physicsBackend: "rapier" | "fallback" = "fallback";
   private tmpLandmark = new THREE.Vector3();
+  private camFwd = new THREE.Vector3();
   private wheel10World = new THREE.Vector3();
   private wheel2World = new THREE.Vector3();
   private seatWorld = new THREE.Vector3();
   private mirrorWorld = new THREE.Vector3();
+
+  setPhysicsBackend(backend: "rapier" | "fallback"): void {
+    this.physicsBackend = backend;
+  }
 
   setShot(scene: SceneDef | null, elapsed: number, speaker = ""): void {
     this.shot = scene?.cameraPreset;
@@ -149,6 +155,7 @@ export class NoorabadRenderer implements RendererPort {
         this.env.roadMat.needsUpdate = true;
       }
       this.renderer.shadowMap.enabled = tier !== "low";
+      this.renderer.shadowMap.type = tier === "high" ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
       this.moonLight.castShadow = tier !== "low";
       const mapSz = tier === "high" ? 1024 : 512;
       if (this.moonLight.shadow.mapSize.x !== mapSz) {
@@ -222,19 +229,42 @@ export class NoorabadRenderer implements RendererPort {
     this.jeepVis.steeringWheel.localToWorld(this.wheel2World);
     this.jeepVis.mirror.getWorldPosition(this.mirrorWorld);
 
-    // Sync actors (realistic sleepers, leads, bystanders)
+    // Sync actors (leads always active; prioritize closest in-view Indian street walkers for crisp detail + low lag!)
     const activeActorIds = new Set<string>();
     let visibleCast = 0;
+    let visibleExtras = 0;
     this.contactShadows.count = 0;
-    for (const actor of snapshot.actors) {
+    const maxDistance = this.currentTier === "low" ? 24 : this.currentTier === "medium" ? 36 : 50;
+    const maxVisibleExtras = this.currentTier === "low" ? 4 : this.currentTier === "medium" ? 6 : 9;
+    this.camera.getWorldDirection(this.camFwd);
+
+    // Pre-sort actor references by distance to camera so nearest walkers always claim visible slots
+    const sortedActors = snapshot.actors.slice().sort((a, b) => {
+      if (a.role === "lead" && b.role !== "lead") return -1;
+      if (b.role === "lead" && a.role !== "lead") return 1;
+      const da = (a.position.x - this.camera.position.x) ** 2 + (a.position.z - this.camera.position.z) ** 2;
+      const db = (b.position.x - this.camera.position.x) ** 2 + (b.position.z - this.camera.position.z) ** 2;
+      return da - db;
+    });
+
+    for (const actor of sortedActors) {
       activeActorIds.add(actor.id);
       let rig = this.humanRigs.get(actor.id);
-      const distance = Math.hypot(actor.position.x - this.camera.position.x, actor.position.z - this.camera.position.z);
-      const maxDistance = this.currentTier === "low" ? 32 : 55;
-      if (actor.role !== "lead" && distance > maxDistance) {
-        if (rig) rig.root.visible = false;
-        continue;
+      const dx = actor.position.x - this.camera.position.x;
+      const dz = actor.position.z - this.camera.position.z;
+      const distance = Math.hypot(dx, dz);
+
+      if (actor.role !== "lead") {
+        // Cull distant actors, actors directly behind the camera, and excess distant walkers
+        const invD = distance > 0.01 ? 1 / distance : 0;
+        const behindCam = distance > 8 && (dx * this.camFwd.x + dz * this.camFwd.z) * invD < -0.22;
+        if (distance > maxDistance || behindCam || visibleExtras >= maxVisibleExtras) {
+          if (rig) rig.root.visible = false;
+          continue;
+        }
+        visibleExtras++;
       }
+
       const newlyVisible = !rig?.root.visible;
       if (!rig) {
         rig = this.castLib.instantiate(actor) ?? buildHumanRig(actor);
@@ -254,7 +284,11 @@ export class NoorabadRenderer implements RendererPort {
           this.contactShadows.setMatrixAt(this.contactShadows.count++, this.contactMatrix);
         }
       }
-      if (!newlyVisible && distance > 25 && actor.role !== "lead" && snapshot.tick % 4) continue;
+      // Throttle distant non-lead animation updates while keeping close-ups & leads smooth every frame
+      if (!newlyVisible && actor.role !== "lead") {
+        if (distance > 24 && snapshot.tick % 4) continue;
+        if (distance > 16 && snapshot.tick % 2) continue;
+      }
       let effectiveActor = actor;
       if (bridge || (actor.pose === "sit" && actor.inVehicle)) {
         // Ride the suspension with the chassis, keeping seated hands on the moving wheel.
@@ -524,7 +558,8 @@ export class NoorabadRenderer implements RendererPort {
       cast: visibleCast,
       trafficTotal: snapshot.traffic.length,
       pursuitVehicles,
-      vehiclesTotal: 1 + snapshot.traffic.length + pursuitVehicles
+      vehiclesTotal: 1 + snapshot.traffic.length + pursuitVehicles,
+      physicsBackend: this.physicsBackend
     };
   }
 

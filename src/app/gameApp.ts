@@ -21,7 +21,7 @@ import {
 import { canBoardJeep, syncSeatedActors, seatAllParty, stepActorsSystem, tryBoardJeep, tryExitJeep } from "../systems/actors";
 import { applyPresetEffects, evaluateActionPreset } from "../systems/interactions";
 import { startQuickPursuit, stepResponseSystem } from "../systems/response";
-import { stepJeepPhysics, stepTrafficSystem } from "../systems/vehicles";
+import { RapierJeepAdapter, stepTrafficSystem } from "../systems/vehicles";
 import {
   NOORABAD_BUILDINGS,
   NOORABAD_PROTECTED_BAYS,
@@ -98,6 +98,7 @@ export class GameApp {
   readonly storage = new IndexedDbStorage();
   readonly assetCache = new LeaseAssetCache();
   readonly qualityManager = new AdaptiveQualityManager("medium");
+  readonly jeepPhysics = new RapierJeepAdapter();
   private activeBundleLease: { release(): void } | null = null;
   input: InputController | null = null;
   state: SimCoreState;
@@ -125,6 +126,10 @@ export class GameApp {
   };
   private listeners: (() => void)[] = [];
 
+  get physicsBackend(): "rapier" | "fallback" {
+    return this.jeepPhysics.backend;
+  }
+
   constructor(viewport: HTMLElement, private callbacks: GameAppCallbacks) {
     assertValidContent();
     this.runner = new MissionRunner(ALL_CHAPTERS, ACTION_PRESETS);
@@ -133,6 +138,10 @@ export class GameApp {
     this.syncQuality();
     this.input = new InputController(viewport);
     this.bindWindowEvents();
+    void this.jeepPhysics.init(this.state, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS, NOORABAD_SPEED_HUMPS).then(() => {
+      this.jeepPhysics.syncFromSim(this.state);
+      this.renderer.setPhysicsBackend(this.jeepPhysics.backend);
+    });
     void this.hydrateFromStorage().finally(() => { this.loading = false; });
   }
 
@@ -331,7 +340,7 @@ export class GameApp {
     }
 
     stepWorldSystem(this.state, dt);
-    stepJeepPhysics(this.state, {
+    this.jeepPhysics.step(this.state, {
       dt,
       input: inp,
       colliders: NOORABAD_BUILDINGS,
@@ -386,6 +395,7 @@ export class GameApp {
           this.audio.playLatch();
           this.completeCurrentStep();
           if (this.state.playerOnFoot && canBoardJeep(this.state) && tryBoardJeep(this.state)) {
+            this.jeepPhysics.syncFromSim(this.state);
             this.cameraMode = "chase";
             this.callbacks.onToast("Plate NB 04 2711 matched · Boarded! Drive with Arrows or WASD");
           } else {
@@ -406,6 +416,7 @@ export class GameApp {
     // Default contextual jeep board / exit (Enter, NumpadEnter, E)
     if (this.state.playerOnFoot) {
       if (tryBoardJeep(this.state)) {
+        this.jeepPhysics.syncFromSim(this.state);
         this.cameraMode = "chase";
         this.audio.playLatch();
         this.callbacks.onToast("Boarded NB 04 2711 · Arrows / WASD drive · Enter / E exit");
@@ -416,6 +427,7 @@ export class GameApp {
       }
     } else {
       if (tryExitJeep(this.state, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS)) {
+        this.jeepPhysics.syncFromSim(this.state);
         this.cameraMode = "foot";
         this.audio.playLatch();
         this.callbacks.onToast("On foot · Enter / E near jeep to board");
@@ -439,6 +451,7 @@ export class GameApp {
     const start = START_PRESETS.find((s) => s.id === ch.start) ?? START_PRESETS[0];
 
     this.state = this.buildSimFromStart(start, ch.lead, ch.party);
+    this.jeepPhysics.syncFromSim(this.state);
     this.freeDrive = false;
     this.quickChase = false;
     this.inTitle = false;
@@ -509,6 +522,7 @@ export class GameApp {
     seatAllParty(this.state, "kabir", ["meera", "raghu"]);
     this.state.playerOnFoot = false;
     this.state.jeep.handbrake = 0;
+    this.jeepPhysics.syncFromSim(this.state);
     this.cameraMode = "chase";
     this.safeCheckpoint = this.captureSaveSnapshot();
     this.callbacks.onToast("Free Drive · Explore Noorabad");
@@ -532,6 +546,7 @@ export class GameApp {
     this.state.jeep.handbrake = 0;
     this.state.playerOnFoot = false;
     seatAllParty(this.state, "kabir", ["meera", "raghu"]);
+    this.jeepPhysics.syncFromSim(this.state);
     // Spawn strictly ONE marked police jeep pursuing from behind along the same road
     startQuickPursuit(this.state, this.clock.getTick(), { x: 16, y: 0, z: 25.2 });
     this.cameraMode = "chase";
@@ -574,6 +589,7 @@ export class GameApp {
       this.state.jeep.yaw = atStudio ? Math.PI / 2 : 0;
       syncSeatedActors(this.state);
       tryExitJeep(this.state,NOORABAD_BUILDINGS,NOORABAD_PROTECTED_BAYS);
+      this.jeepPhysics.syncFromSim(this.state);
       this.state.playerTransform = atStudio
         ? {position:{x:152,y:0,z:24}, yaw:Math.PI/2}
         : {position:{x:93,y:0,z:-100}, yaw:0};
@@ -727,6 +743,7 @@ export class GameApp {
     this.state.routeChoice = cp.routeChoice;
     this.state.worldSeed = cp.worldSeed;
     this.state.privateAudioUnlocked = this.state.facts.has("private_audio_recorded");
+    this.jeepPhysics.syncFromSim(this.state);
     this.cameraMode = cp.playerOnFoot ? "foot" : "chase";
     this.renderer.resetOrbit();
     if (!this.freeDrive) this.beginCurrentStepEffects();
@@ -850,6 +867,7 @@ export class GameApp {
     this.listeners.forEach((fn) => fn());
     this.input?.dispose();
     this.storyVoice.stop();
+    this.jeepPhysics.dispose();
     this.audio.dispose();
     this.renderer.dispose();
   }

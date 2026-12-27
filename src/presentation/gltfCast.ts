@@ -269,8 +269,9 @@ export class GltfCastLibrary {
           const mName = m.name || "";
           if (scanned) {
             if (key === "commuter") {
-              // Tint the red jacket texels only. Keep the original folds, face and backpack.
+              // Tint the red jacket texels only. Share ONE compiled shader program across all commuters!
               const fabric = new THREE.Color(actor.garmentColor);
+              m.customProgramCacheKey = () => "commuter-jacket-tint-v1";
               m.onBeforeCompile = shader => {
                 shader.uniforms.fabric = { value: fabric };
                 shader.fragmentShader = "uniform vec3 fabric;\n" + shader.fragmentShader.replace(
