@@ -5,6 +5,7 @@ import { renderMinigameOverlay } from "../presentation/minigames";
 import "../presentation/styles.css";
 
 import { createRouteMap } from "../presentation/routeMap";
+import { ChaseDialogue } from "../presentation/chaseDialogue";
 import { renderTitle } from "../presentation/title";
 
 function bootstrap(): void {
@@ -137,6 +138,7 @@ function bootstrap(): void {
     }, 3400);
   };
 
+  const dialogue = new ChaseDialogue();
   const app = new GameApp(viewport, {
     onSceneChange(scene, elapsed) {
       currentScene = scene;
@@ -261,22 +263,20 @@ function bootstrap(): void {
         : "↑↓ / WS drive & reverse · ←→ / AD steer · Space handbrake · Enter / E exit";
       if (hTxt !== cache.hintText) { cache.hintText = hTxt; controlsHint.textContent = hTxt; }
 
-      // Subtitle rendering (dirty-checked!)
-      if (currentScene) {
-        const line = currentScene.lines.find(
-          (l) => currentSceneElapsed >= l.startSec && currentSceneElapsed <= l.startSec + l.durationSec + 0.5
-        );
-        if (!line) {
-          if (cache.subDisplay !== "none") { cache.subDisplay = "none"; subtitleBox.style.display = "none"; }
-        } else {
-          if (cache.subDisplay !== "block") { cache.subDisplay = "block"; subtitleBox.style.display = "block"; }
-          const cls = `subtitle-bar subtitle-size-${meta.settings.subtitleSize}`;
-          if (cls !== cache.subClass) { cache.subClass = cls; subtitleBox.className = cls; }
-          const showHi = meta.settings.subtitleLanguage === "hi" || meta.settings.subtitleLanguage === "both";
-          const showEn = meta.settings.subtitleLanguage === "en" || meta.settings.subtitleLanguage === "both";
-          const sHtml = `<div class="subtitle-speaker">${line.speakerHi} · ${line.speaker}${line.privateAudio ? " (Private Audio)" : ""}</div>${showHi ? `<div class="subtitle-hi">${line.hi}</div>` : ""}${showEn ? `<div class="subtitle-en">${line.en}</div>` : ""}`;
-          if (sHtml !== cache.subHtml) { cache.subHtml = sHtml; subtitleBox.innerHTML = sHtml; }
-        }
+      // Cutscenes take priority over short, event-driven chase dialogue.
+      const activeMg = app.getActiveMinigame();
+      const reaction = dialogue.update(snap, Boolean(meta.inTitle || meta.loading || currentScene || activeMg), meta.settings.volumeVoice);
+      const line = currentScene ? currentScene.lines.find(
+        (l) => currentSceneElapsed >= l.startSec && currentSceneElapsed <= l.startSec + l.durationSec + 0.5
+      ) : reaction;
+      if (line) {
+        if (cache.subDisplay !== "block") { cache.subDisplay = "block"; subtitleBox.style.display = "block"; }
+        const cls = `subtitle-bar subtitle-size-${meta.settings.subtitleSize}`;
+        if (cls !== cache.subClass) { cache.subClass = cls; subtitleBox.className = cls; }
+        const showHi = meta.settings.subtitleLanguage === "hi" || meta.settings.subtitleLanguage === "both";
+        const showEn = meta.settings.subtitleLanguage === "en" || meta.settings.subtitleLanguage === "both";
+        const sHtml = `<div class="subtitle-speaker">${line.speakerHi} · ${line.speaker}${line.privateAudio ? " (Private Audio)" : ""}</div>${showHi ? `<div class="subtitle-hi">${line.hi}</div>` : ""}${showEn ? `<div class="subtitle-en">${line.en}</div>` : ""}`;
+        if (sHtml !== cache.subHtml) { cache.subHtml = sHtml; subtitleBox.innerHTML = sHtml; }
       } else if (cache.subDisplay !== "none") {
         cache.subDisplay = "none";
         cache.subHtml = "";
@@ -284,11 +284,11 @@ function bootstrap(): void {
       }
 
       // Modals (title / pause / scene skip / minigames)
-      const activeMg = app.getActiveMinigame();
       const sig = `${meta.loading}|${meta.resumeChapter}|${meta.completedChapters.join(",")}|${meta.inTitle}|${snap.paused}|${currentScene?.id ?? ""}|${activeMg ?? ""}|${meta.unlockedChapters.join(",")}`;
       if (sig !== lastModalSignature) {
         lastModalSignature = sig;
         renderOverlay(app, meta, snap, currentScene, activeMg, modalRoot);
+        if (snap.paused && !meta.inTitle) dialogue.bind(modalRoot);
       }
     }
   });
@@ -390,6 +390,16 @@ function renderOverlay(
               <span>Speed Peripheral Blur</span>
               <input type="checkbox" id="setBlur" ${meta.settings.motionBlur !== false ? "checked" : ""}>
             </div>
+            <details class="reaction-settings">
+              <summary>Police chase audio</summary>
+              <label class="settings-row">Play when police join<input id="reactionToggle" type="checkbox"></label>
+              <div class="settings-row">
+                <input type="file" id="reactionFile" aria-label="Choose a local voice clip for this session" accept="audio/*">
+                <button id="reactionPreview" class="btn">Preview</button>
+              </div>
+              <div id="reactionStatus" role="status"></div>
+              <small>Choose a voice clip for this session · 2 MB max · first 8 seconds</small>
+            </details>
           </div>
           <div class="modal-actions">
             <button id="resumeBtn" class="btn btn-primary">Resume</button>

@@ -565,3 +565,10 @@ html, body, #app {
   .title-links { font-size:.88rem; }
   #hud .pursuit-hud { max-width:90vw; top:125px; }
 }
+
+.reaction-settings { border-top: 1px solid var(--panel-border); padding-top: 10px; }
+.reaction-settings summary { cursor: pointer; color: var(--marigold); }
+.reaction-settings .settings-row { gap: 8px; margin: 8px 0; }
+.reaction-settings input[type=file] { width: 0; flex: 1; min-width: 0; }
+.reaction-settings small { color: #b5c2cb; }
+.reaction-settings button:disabled { opacity: .45; cursor: default; }
