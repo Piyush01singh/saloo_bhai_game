@@ -199,6 +199,23 @@ function clearJeep(pos: Vec3, jeep: SimCoreState["jeep"]): Vec3 {
   return { ...point, y: pos.y };
 }
 
+/** Traffic and police are solid to someone on foot. */
+function clearVehicles(pos: Vec3, state: SimCoreState): Vec3 {
+  let out = pos;
+  const solid = (p: Vec3, yaw: number, halfW: number, halfL: number) => {
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const dx = out.x - p.x;
+    const dz = out.z - p.z;
+    const local = { x: dx * c - dz * s, y: 0, z: dx * s + dz * c };
+    const hit = resolveCircleAABBXZ(local, PLAYER_RADIUS, { minX: -halfW, maxX: halfW, minY: 0, maxY: 3, minZ: -halfL, maxZ: halfL });
+    if (hit.hit) out = { x: p.x + hit.x * c + hit.z * s, y: out.y, z: p.z - hit.x * s + hit.z * c };
+  };
+  for (const t of state.traffic) solid(t.position, t.yaw, t.width / 2, t.length / 2);
+  for (const u of state.pursuit.units) if (u.active && u.kind === "jeep") solid(u.position, u.yaw, 0.95, 1.95);
+  return out;
+}
+
 function clearOfWorld(pos: Vec3, colliders: readonly BuildingCollider[], bays: readonly ProtectedBay[]): boolean {
   const radius = PLAYER_RADIUS - 1e-6;
   return pos.x >= -45 && pos.x <= 195 && pos.z >= -125 && pos.z <= 65 &&
@@ -235,6 +252,63 @@ export function tryExitJeep(
     actor.position = { ...state.playerTransform.position };
     actor.yaw = state.playerTransform.yaw;
   }
+  return true;
+}
+
+const DODGE_SPEED = 5.2;
+
+function approach(value: number, goal: number, step: number): number {
+  return value + clamp(goal - value, -step, step);
+}
+
+interface Threat {
+  position: Vec3;
+  yaw: number;
+  speed: number;
+  angularVel?: number;
+}
+
+/**
+ * If a jeep is about to reach this adult, sidestep out of its path.
+ * Returns true while they are busy getting out of the way.
+ */
+function jumpClear(
+  jeep: Threat,
+  actor: ActorState,
+  dt: number,
+  colliders: readonly BuildingCollider[],
+  bays: readonly ProtectedBay[]
+): boolean {
+  const speed = Math.abs(jeep.speed);
+  if (speed < 2.5) return false;
+  const dir = jeep.speed >= 0 ? 1 : -1;
+  const fx = Math.sin(jeep.yaw) * dir;
+  const fz = Math.cos(jeep.yaw) * dir;
+  const dx = actor.position.x - jeep.position.x;
+  const dz = actor.position.z - jeep.position.z;
+  const ahead = dx * fx + dz * fz;
+  const side = dx * fz - dz * fx;
+  // Where the path will be, allowing for the current turn.
+  const t = Math.max(0, ahead - 2) / speed;
+  const bend = 0.5 * (jeep.angularVel ?? 0) * dir * t * Math.max(0, ahead);
+  const miss = side - bend;
+  if (ahead < -1.5 || ahead > 5 + speed * 1.1 || Math.abs(miss) > 2.1) return false;
+
+  const away = miss >= 0 ? 1 : -1;
+  let next: Vec3 = {
+    x: actor.position.x + fz * away * DODGE_SPEED * dt,
+    y: actor.position.y,
+    z: actor.position.z - fx * away * DODGE_SPEED * dt
+  };
+  for (const c of colliders) {
+    const res = resolveCircleAABBXZ(next, PLAYER_RADIUS, c.bounds);
+    if (res.hit) next = { x: res.x, y: next.y, z: res.z };
+  }
+  next = clampAgainstProtectedBays(next, PLAYER_RADIUS, bays);
+  actor.velocity = { x: (next.x - actor.position.x) / dt, y: 0, z: (next.z - actor.position.z) / dt };
+  actor.position = next;
+  actor.yaw = Math.atan2(fz * away, -fx * away);
+  actor.pose = "jog";
   return true;
 }
 
@@ -301,6 +375,7 @@ export function stepActorsSystem(
     });
 
     const previous = state.playerTransform.position;
+    nextPos = clearVehicles(nextPos, state);
     const resolved = clearJeep(nextPos, state.jeep);
     // A tight gap cannot push a player through a wall or a protected rail.
     nextPos = resolved !== nextPos && !clearOfWorld(resolved, colliders, bays) ? previous : resolved;
@@ -323,16 +398,27 @@ export function stepActorsSystem(
     syncSeatedActors(state);
   }
 
+  // Adults in the jeep's way jump clear; children stay behind their rails.
+  const dodging = new Set<ActorState>();
+  for (const actor of state.actors) {
+    if (actor.injured || actor.inVehicle || actor.role === "lead" || actor.bayId || isProtectedEntity(actor)) continue;
+    const threats = state.playerOnFoot ? [] : [state.jeep as Threat];
+    for (const u of state.pursuit.units) if (u.active && u.kind === "jeep" && !u.wrecked) threats.push(u);
+    if (threats.some((v) => jumpClear(v, actor, dt, colliders, bays))) dodging.add(actor);
+  }
+
   // Gentle ambient handcart porter walk near Naaz (stops if near player/jeep)
   const porter = state.actors.find((a) => a.id === "ped.naaz_porter");
-  if (porter && !porter.injured) {
+  if (porter && !porter.injured && !dodging.has(porter)) {
     const distJeep = distXZ(porter.position, state.jeep.position);
     if (distJeep < 4.5) {
       // People have right of way & step aside
       porter.pose = "stand";
     } else {
       porter.pose = "walk";
-      porter.position.x = -4.2 + Math.sin(porter.breathPhase * 0.14) * 1.4;
+      const goal = -5.2 + Math.sin(porter.breathPhase * 0.14) * 0.9;
+      porter.position.x = approach(porter.position.x, goal, 1.4 * dt);
+      porter.position.z = approach(porter.position.z, 21.5, 1.4 * dt);
       porter.yaw = Math.cos(porter.breathPhase * 0.14) >= 0 ? Math.PI / 2 : -Math.PI / 2;
     }
   }
@@ -340,7 +426,7 @@ export function stepActorsSystem(
   // Phase 17: Step continuous bidirectional footpath walkers across ALL city blocks
   for (const spec of FOOTPATH_WALKER_SPECS) {
     const w = state.actors.find((a) => a.id === spec.id);
-    if (!w || w.injured) continue;
+    if (!w || w.injured || dodging.has(w)) continue;
     const distJeep = distXZ(w.position, state.jeep.position);
     if (distJeep < 3.2) {
       w.pose = "stand";
@@ -361,11 +447,11 @@ export function stepActorsSystem(
     next = clamp(next, spec.min, spec.min + span);
     if (spec.axis === "x") {
       w.position.x = next;
-      w.position.z = spec.fixedCoord;
+      w.position.z = approach(w.position.z, spec.fixedCoord, spec.speed * 1.5 * dt);
       w.yaw = nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
       w.velocity = { x: nextDir * spec.speed, y: 0, z: 0 };
     } else {
-      w.position.x = spec.fixedCoord;
+      w.position.x = approach(w.position.x, spec.fixedCoord, spec.speed * 1.5 * dt);
       w.position.z = next;
       w.yaw = nextDir > 0 ? 0 : Math.PI;
       w.velocity = { x: 0, y: 0, z: nextDir * spec.speed };

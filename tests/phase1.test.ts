@@ -126,8 +126,10 @@ describe("Phase 1 · Prove the street", () => {
       stepTrafficSystem(state, 1 / 60);
     }
     expect(Number.isFinite(state.jeep.suspensionY)).toBe(true);
-    // Phase 16: zero civilian/parked traffic vehicles in all modes
-    expect(state.traffic.length).toBe(0);
+    // Living city: a full set of civilian vehicles, all with finite poses
+    expect(state.traffic.length).toBeGreaterThanOrEqual(10);
+    expect(state.traffic.length).toBeLessThanOrEqual(14);
+    expect(state.traffic.every((t) => Number.isFinite(t.position.x) && Number.isFinite(t.position.z))).toBe(true);
   });
 });
 
