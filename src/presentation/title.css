@@ -324,6 +324,7 @@
   .home-strip .goals h3 { font-size: 0.56rem; margin-bottom: 1px; }
   .goals { grid-column: 1 / -1; }
   .goals li { font-size: 0.68rem; }
+  .title-screen.has-3d .goals.missions { display: none; }
   .goals.missions li i { display: none; }
   .stat strong { font-size: 18px; }
   .home-hook, .home-kicker { display: none; }
