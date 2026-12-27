@@ -338,6 +338,7 @@ export class EffectsSystem {
   private sprayAccum = 0;
   private smokeAccum = 0;
   private engineAccum = 0;
+  private dustCooldown = 0;
   private quality = 1;
 
   constructor() {
@@ -352,21 +353,26 @@ export class EffectsSystem {
   impact(x: number, y: number, z: number, strength: number, metal: boolean): void {
     const s = THREE.MathUtils.clamp(strength, 0, 1);
     if (metal && s > 0.08) this.sparks.burst(x, Math.max(0.5, y), z, Math.round(10 + s * 55), 4 + s * 7);
-    this.dust(x, Math.max(0.3, y), z, 0.3 + s * 0.7);
+    // A jeep grinding along a wall reports many small knocks; only real hits raise a cloud.
+    if (s > 0.15 && this.dustCooldown <= 0) {
+      this.dustCooldown = 0.35;
+      this.dust(x, Math.max(0.3, y), z, s * 0.8);
+    }
   }
 
   dust(x: number, y: number, z: number, strength = 1): void {
-    const n = Math.round(6 + strength * 12);
+    const n = Math.round(3 + strength * 9);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const s = 0.4 + Math.random() * 1.8 * strength;
       this.puffs.emit(x, y + Math.random() * 0.4, z, Math.cos(a) * s, 0.3 + Math.random() * 1.1, Math.sin(a) * s, {
-        max: 0.6 + Math.random() * 0.7, size: 0.35, grow: 1.1 * strength + 0.4, alpha: 0.4, gravity: 0.7, color: [1.5, 1.25, 0.95]
+        max: 0.45 + Math.random() * 0.5, size: 0.28, grow: 0.8 * strength + 0.35, alpha: 0.22, gravity: 0.9, color: [1.15, 1.05, 0.9]
       });
     }
   }
 
   update(dt: number, camPos: THREE.Vector3, rainIntensity: number, jeep: JeepFxState | null): void {
+    this.dustCooldown -= dt;
     const mat = this.rain.material as THREE.ShaderMaterial;
     mat.uniforms.uCamera.value.copy(camPos);
     mat.uniforms.uAlpha.value = Math.min(0.3, rainIntensity * 0.32);

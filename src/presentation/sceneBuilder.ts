@@ -389,7 +389,7 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
       return;
     }
     mesh.receiveShadow = bucket !== "glass" && bucket !== "water";
-    mesh.castShadow = bucket === "plaster" || bucket === "brick" || bucket === "concrete" || bucket === "cloth";
+    mesh.castShadow = bucket === "plaster" || bucket === "brick" || bucket === "concrete";
   });
 
   const forest = buildForest(backdrop);

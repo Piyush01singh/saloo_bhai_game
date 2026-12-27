@@ -11,6 +11,7 @@ import { REFLECT_LAYER } from "./gfx/common";
 import { FOG_COLOR, FOG_DENSITY, installHeightFog } from "./gfx/fog";
 import { LampLightPool } from "./gfx/lamps";
 import { MENU_SPOT, MenuStage } from "./gfx/menu";
+import { VehicleFxPool } from "./gfx/vehicleKit";
 import { PostPipeline } from "./gfx/post";
 import { PropRenderer } from "./gfx/props";
 import { GroundReflection } from "./gfx/reflection";
@@ -46,6 +47,7 @@ export class NoorabadRenderer implements RendererPort {
   private skyline = createSkyline();
   private lampPool: LampLightPool;
   private propRenderer = new PropRenderer();
+  private vehicleFx = new VehicleFxPool();
   private menu: MenuStage;
   private menuDriver: GltfHumanRig | null = null;
   private menuHeroRequested = false;
@@ -119,7 +121,7 @@ export class NoorabadRenderer implements RendererPort {
     installHeightFog();
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
-    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 420);
+    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 300);
 
     // Cool overcast skylight above, warm street bounce below; the lamps do the rest.
     const hemi = new THREE.HemisphereLight("#7f9ccc", "#5a4436", 0.95);
@@ -147,7 +149,7 @@ export class NoorabadRenderer implements RendererPort {
     this.lampPool = new LampLightPool(this.env.lamps);
     this.menu = new MenuStage();
     this.scene.add(this.env.root, this.sky, this.skyline, ...this.lampPool.lights);
-    this.dynamicGroup.add(this.propRenderer.group);
+    this.dynamicGroup.add(this.propRenderer.group, this.vehicleFx.group);
     this.scene.add(this.actorGroup, this.dynamicGroup, this.menu.group);
     this.scene.add(this.fx.group, this.contactShadows);
 
@@ -461,6 +463,7 @@ export class NoorabadRenderer implements RendererPort {
 
     // Sync traffic, removing stale meshes
     const activeTrafficIds = new Set<string>();
+    this.vehicleFx.begin();
     for (const tv of snapshot.traffic) {
       activeTrafficIds.add(tv.id);
       let mesh = this.trafficMeshes.get(tv.id);
@@ -481,7 +484,13 @@ export class NoorabadRenderer implements RendererPort {
       const indR = mesh.getObjectByName("indR");
       if (indL) indL.visible = tv.indicator === "left" && blink;
       if (indR) indR.visible = tv.indicator === "right" && blink;
+      // Lost in the fog: skip it. Only near vehicles are worth a place in the shadow map.
+      const range = Math.hypot(tv.position.x - this.lastCamPos.x, tv.position.z - this.lastCamPos.z);
+      mesh.visible = range < 120;
+      mesh.children[0].castShadow = range < 30;
+      if (mesh.visible) this.vehicleFx.add(mesh);
     }
+    this.vehicleFx.end();
     for (const [id, mesh] of this.trafficMeshes) {
       if (!activeTrafficIds.has(id)) {
         this.dynamicGroup.remove(mesh);

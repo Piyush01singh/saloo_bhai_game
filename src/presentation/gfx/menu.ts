@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { ActorState, TrafficVehicleState } from "../../contracts";
 import { buildTrafficMesh } from "./traffic";
+import { VehicleFxPool } from "./vehicleKit";
 
 /** Where the hero jeep waits on the home page: a wet stretch below lit shopfronts. */
 export const MENU_SPOT = { x: 34, z: 24.4, yaw: -Math.PI / 2 };
@@ -14,11 +15,13 @@ const passers: { kind: TrafficVehicleState["kind"]; color: string; accent: strin
 export class MenuStage {
   readonly group = new THREE.Group();
   private vehicles: THREE.Group[] = [];
+  private fx = new VehicleFxPool(3);
   private actor: ActorState;
 
   constructor() {
     this.group.name = "menu_stage";
     this.group.visible = false;
+    this.group.add(this.fx.group);
     passers.forEach((p, i) => {
       const mesh = buildTrafficMesh({
         id: `menu.${i}`, kind: p.kind, laneId: "menu", progress: 0, speed: p.speed, maxSpeed: p.speed,
@@ -45,12 +48,15 @@ export class MenuStage {
   }
 
   update(timeSec: number): void {
+    this.fx.begin();
     passers.forEach((p, i) => {
       const x = MENU_SPOT.x + 62 - ((timeSec * p.speed + p.offset) % 112);
       // These drive toward -X, matching the hero jeep's heading.
       this.vehicles[i].position.set(x, 0, p.z);
       this.vehicles[i].rotation.y = -Math.PI / 2;
+      this.fx.add(this.vehicles[i]);
     });
+    this.fx.end();
   }
 
   /** Slow dolly around the front quarter of the jeep. */

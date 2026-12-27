@@ -333,3 +333,63 @@ export function lightMesh(batch: MeshBatch): THREE.Mesh {
   mesh.layers.enable(REFLECT_LAYER);
   return mesh;
 }
+
+export interface VehicleFxSpec {
+  width: number;
+  length: number;
+  /** [length, width] of the light patch on the road. */
+  pool: number[] | null;
+  beams: boolean;
+}
+
+/** Contact shadows, road light patches and headlight beams for all traffic in three draw calls. */
+export class VehicleFxPool {
+  readonly group = new THREE.Group();
+  private shadows: THREE.InstancedMesh;
+  private pools: THREE.InstancedMesh;
+  private beams: THREE.InstancedMesh;
+  private m = new THREE.Matrix4();
+
+  constructor(private capacity = 24) {
+    const shadow = contactShadow(1, 1);
+    const pool = headlightPool(0, 1, 1);
+    const beam = headlightBeams([0], 0, 0);
+    const make = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], count: number, order: number) => {
+      const inst = new THREE.InstancedMesh(geo, mat, count);
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      inst.frustumCulled = false;
+      inst.renderOrder = order;
+      inst.count = 0;
+      this.group.add(inst);
+      return inst;
+    };
+    this.shadows = make(shadow.geometry, shadow.material, capacity, 2);
+    this.pools = make(pool.geometry, pool.material, capacity, 3);
+    this.beams = make(beam.geometry, beam.material, capacity * 2, 56);
+  }
+
+  begin(): void {
+    this.shadows.count = this.pools.count = this.beams.count = 0;
+  }
+
+  /** Call once per visible vehicle, after its position and rotation are set. */
+  add(vehicle: THREE.Object3D): void {
+    const fx = vehicle.userData.fx as VehicleFxSpec | undefined;
+    if (!fx || this.shadows.count >= this.capacity) return;
+    vehicle.updateMatrix();
+    const place = (inst: THREE.InstancedMesh, local: THREE.Matrix4) => inst.setMatrixAt(inst.count++, this.m.multiplyMatrices(vehicle.matrix, local));
+    place(this.shadows, trs(0, 0.062, 0, 0, 0, 0, fx.width * 1.45, 1, fx.length * 1.35));
+    if (fx.pool) {
+      const [length, width] = fx.pool;
+      place(this.pools, trs(0, 0.075, fx.length / 2 + 0.3 + length / 2, 0, 0, 0, width, 1, length));
+    }
+    if (fx.beams) for (const side of [-0.3, 0.3]) place(this.beams, trs(side * fx.width, 0.72, fx.length / 2, 0.07, 0, 0));
+  }
+
+  end(): void {
+    for (const inst of [this.shadows, this.pools, this.beams]) {
+      inst.visible = inst.count > 0;
+      if (inst.visible) inst.instanceMatrix.needsUpdate = true;
+    }
+  }
+}

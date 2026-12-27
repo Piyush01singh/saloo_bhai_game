@@ -3,7 +3,7 @@ import type { TrafficVehicleState } from "../../contracts";
 import { REFLECT_LAYER } from "./common";
 import { MeshBatch, rgb, trs } from "./kit";
 import {
-  addWheel, arc, contactShadow, FINISH, headlightBeams, headlightPool, lightMesh, sideProfile, VehicleBatch
+  addWheel, arc, FINISH, lightMesh, sideProfile, VehicleBatch, type VehicleFxSpec
 } from "./vehicleKit";
 
 interface TrafficGeometry {
@@ -267,13 +267,17 @@ export function buildTrafficMesh(tv: TrafficVehicleState): THREE.Group {
   body.castShadow = true;
   const lights = lightMesh(new MeshBatch());
   lights.geometry = geo.lights;
-  group.add(body, lights, contactShadow(tv.width, tv.length));
+  group.add(body, lights);
 
+  // Shadow, road pool and beams are drawn for all vehicles at once by VehicleFxPool.
   const motor = tv.kind !== "bicycle" && tv.kind !== "handcart";
-  if (motor) {
-    group.add(headlightPool(tv.length / 2 + 0.3, tv.kind === "scooter" ? 6 : 9, tv.kind === "scooter" ? 2.6 : 4));
-    if (tv.kind !== "scooter") group.add(headlightBeams([-tv.width * 0.3, tv.width * 0.3], 0.72, tv.length / 2));
-  }
+  const small = tv.kind === "scooter";
+  group.userData.fx = {
+    width: tv.width,
+    length: tv.length,
+    pool: motor ? (small ? [6, 2.6] : [9, 4]) : null,
+    beams: motor && !small
+  } satisfies VehicleFxSpec;
 
   indicatorMat ??= new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff9d00").multiplyScalar(5) });
   for (const [name, side] of [["indL", 1], ["indR", -1]] as const) {

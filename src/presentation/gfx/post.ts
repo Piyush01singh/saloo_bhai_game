@@ -41,7 +41,7 @@ export class PostPipeline {
   private width = 1;
   private height = 1;
   private levels = 4;
-  private samples = 2;
+  private samples = 0;
 
   private downMat = pass(
     /* glsl */ `
@@ -175,7 +175,8 @@ export class PostPipeline {
   }
 
   setQuality(tier: QualityTier): void {
-    const samples = tier === "high" ? 2 : 0;
+    // MSAA (2) on the HDR target costs ~3 ms on Iris Xe, over budget; edge AA in the composite instead.
+    const samples = 0;
     const levels = tier === "low" ? 3 : 4;
     this.compositeMat.uniforms.uEdgeAA.value = samples === 0 ? 1 : 0;
     if (samples === this.samples && levels === this.levels) return;
@@ -198,8 +199,8 @@ export class PostPipeline {
     this.mips.forEach((m) => m.dispose());
     this.mips = [];
     // Low tier starts at quarter resolution.
-    let w = this.samples === 0 ? this.width >> 2 : this.width >> 1;
-    let h = this.samples === 0 ? this.height >> 2 : this.height >> 1;
+    let w = this.levels === 3 ? this.width >> 2 : this.width >> 1;
+    let h = this.levels === 3 ? this.height >> 2 : this.height >> 1;
     for (let i = 0; i < this.levels; i++) {
       this.mips.push(this.makeTarget(Math.max(2, w), Math.max(2, h), 0, false));
       w >>= 1;
