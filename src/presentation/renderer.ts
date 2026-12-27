@@ -42,16 +42,17 @@ export class NoorabadRenderer implements RendererPort {
 
   constructor() {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#0f1c28");
-    this.scene.fog = new THREE.FogExp2("#12212e", 0.0135);
+    // Slightly brighter indigo-slate night sky & lighter fog for readable faces, streets & forest while keeping contrast
+    this.scene.background = new THREE.Color("#162838");
+    this.scene.fog = new THREE.FogExp2("#182b3b", 0.0112);
 
     this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 220);
 
-    // Moody rain-slick night hemisphere: cool overcast sky + warm sodium city bounce (preserves dark fabrics!)
-    const hemi = new THREE.HemisphereLight("#7fa6c7", "#5a4235", 1.15);
+    // Balanced moonlight + warm sodium city bounce for readable faces & dark clothes without flattening contrast
+    const hemi = new THREE.HemisphereLight("#9ec4e4", "#6e5242", 1.48);
     this.scene.add(hemi);
 
-    const moon = new THREE.DirectionalLight("#a8c8e8", 0.95);
+    const moon = new THREE.DirectionalLight("#c2dcf4", 1.25);
     moon.position.set(-28, 42, 24);
     moon.castShadow = true;
     moon.shadow.mapSize.set(512, 512);
@@ -88,7 +89,7 @@ export class NoorabadRenderer implements RendererPort {
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.BasicShadowMap;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.22;
+      this.renderer.toneMappingExposure = 1.38;
       container.innerHTML = "";
       container.appendChild(this.renderer.domElement);
     } catch {
@@ -360,10 +361,30 @@ export class NoorabadRenderer implements RendererPort {
     this.moonLight.target.position.copy(this.tmpLandmark);
     this.moonLight.position.set(jeep.position.x - 24, 38, jeep.position.z + 20);
 
+    // Distance-cull far static district prop groups (collisions/raycasts remain authoritative in world data!)
+    if (this.shot !== "balcony_reveal" && !bridge) {
+      for (const cg of this.env.cullGroups) {
+        const d = Math.hypot(focus.x - cg.centerX, focus.z - cg.centerZ);
+        cg.group.visible = d <= cg.radius;
+      }
+    } else {
+      for (const cg of this.env.cullGroups) cg.group.visible = true;
+    }
+
     // Rain centered around camera focus
     this.env.updateRain(1 / 60, snapshot.rainIntensity, this.lastCamTarget);
 
     this.renderer.render(this.scene, this.camera);
+
+    // Lightweight stats hook for real profiling/verification
+    (window as unknown as Record<string, unknown>).__REEL_RUN_STATS__ = {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      actorsTotal: snapshot.actors.length,
+      trafficTotal: snapshot.traffic.length
+    };
   }
 
   dispose(): void {

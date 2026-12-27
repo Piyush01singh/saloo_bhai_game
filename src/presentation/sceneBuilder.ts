@@ -15,6 +15,7 @@ export interface NoorabadSceneRefs {
   naazLetterMeshes: THREE.Mesh[];
   ceilingFan: THREE.Group;
   peacockVane: THREE.Group;
+  cullGroups: { group: THREE.Group; centerX: number; centerZ: number; radius: number }[];
   updateCinemaScreen: (mode: "blank" | "film_tight" | "film_dev_insert" | "credits" | "photos" | "b2_full" | "dark") => void;
   updateNaazLetters: (litCount: number) => void;
   updateRain: (dt: number, intensity: number, center: THREE.Vector3) => void;
@@ -68,7 +69,9 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     metalness: 0.45
   });
 
-  // Roads
+  // Roads + batched centre-line dashes (1 draw call instead of ~100!)
+  const dashMatrices: THREE.Matrix4[] = [];
+  const dashTmp = new THREE.Object3D();
   for (const r of NOORABAD_ROADS) {
     const dx = r.b.x - r.a.x;
     const dz = r.b.z - r.a.z;
@@ -81,31 +84,39 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     mesh.receiveShadow = true;
     root.add(mesh);
 
-    // Subtle white centre-line dashes (Indian road marking)
     if (len > 14 && r.kind !== "lane") {
       const dashCount = Math.floor(len / 7);
-      const dashGeo = new THREE.PlaneGeometry(0.16, 2.2);
-      const dashMat = new THREE.MeshBasicMaterial({ color: "#b5b0a2", transparent: true, opacity: 0.45 });
       for (let i = 1; i < dashCount; i++) {
         const t = i / dashCount;
-        const dash = new THREE.Mesh(dashGeo, dashMat);
-        dash.rotation.x = -Math.PI / 2;
-        dash.rotation.z = -angle;
-        dash.position.set(r.a.x + dx * t, 0.04, r.a.z + dz * t);
-        root.add(dash);
+        dashTmp.position.set(r.a.x + dx * t, 0.04, r.a.z + dz * t);
+        dashTmp.rotation.set(-Math.PI / 2, 0, -angle);
+        dashTmp.scale.set(1, 1, 1);
+        dashTmp.updateMatrix();
+        dashMatrices.push(dashTmp.matrix.clone());
       }
     }
   }
-
-  // Indian painted speed humps
-  const humpMat = new THREE.MeshStandardMaterial({ color: "#d6a42b", roughness: 0.72 });
-  for (const h of NOORABAD_SPEED_HUMPS) {
-    const hump = new THREE.Mesh(new THREE.BoxGeometry(h.width, h.height, h.length), humpMat);
-    hump.position.set(h.position.x, h.height * 0.35, h.position.z);
-    hump.rotation.y = h.yaw;
-    hump.receiveShadow = true;
-    root.add(hump);
+  if (dashMatrices.length > 0) {
+    const dashGeo = new THREE.PlaneGeometry(0.16, 2.2);
+    const dashMat = new THREE.MeshBasicMaterial({ color: "#b5b0a2", transparent: true, opacity: 0.45 });
+    const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashMatrices.length);
+    dashMatrices.forEach((m, i) => dashes.setMatrixAt(i, m));
+    root.add(dashes);
   }
+
+  // Batched Indian painted speed humps (1 draw call!)
+  const humpMat = new THREE.MeshStandardMaterial({ color: "#d6a42b", roughness: 0.72 });
+  const humpGeo = new THREE.BoxGeometry(1, 1, 1);
+  const humpsMesh = new THREE.InstancedMesh(humpGeo, humpMat, NOORABAD_SPEED_HUMPS.length);
+  NOORABAD_SPEED_HUMPS.forEach((h, i) => {
+    dashTmp.position.set(h.position.x, h.height * 0.35, h.position.z);
+    dashTmp.rotation.set(0, h.yaw, 0);
+    dashTmp.scale.set(h.width, h.height, h.length);
+    dashTmp.updateMatrix();
+    humpsMesh.setMatrixAt(i, dashTmp.matrix);
+  });
+  humpsMesh.receiveShadow = true;
+  root.add(humpsMesh);
 
   dressStreets(root);
 
@@ -275,26 +286,25 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     pharmGroup.add(tube);
   }
 
-  // Continuous iron safety rails & bollards guarding BOTH protected bays!
+  // Batched continuous iron safety rails & bollards guarding BOTH protected bays (1 draw call!)
   const railMat = new THREE.MeshStandardMaterial({ color: "#565e66", roughness: 0.48, metalness: 0.75 });
+  const railMats: THREE.Matrix4[] = [];
   for (const bay of NOORABAD_PROTECTED_BAYS) {
     const len = bay.bounds.maxX - bay.bounds.minX;
     const cx = (bay.bounds.minX + bay.bounds.maxX) / 2;
     const rz = bay.bounds.minZ;
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.08), railMat);
-    topBar.position.set(cx, 0.96, rz);
-    const midBar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.06), railMat);
-    midBar.position.set(cx, 0.52, rz);
-    pharmGroup.add(topBar, midBar);
-
+    dashTmp.rotation.set(0, 0, 0);
+    dashTmp.position.set(cx, 0.96, rz); dashTmp.scale.set(len, 0.08, 0.08); dashTmp.updateMatrix(); railMats.push(dashTmp.matrix.clone());
+    dashTmp.position.set(cx, 0.52, rz); dashTmp.scale.set(len, 0.06, 0.06); dashTmp.updateMatrix(); railMats.push(dashTmp.matrix.clone());
     const posts = Math.max(4, Math.floor(len / 2.6));
     for (let i = 0; i <= posts; i++) {
       const px = bay.bounds.minX + (len * i) / posts;
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 1.0, 8), railMat);
-      post.position.set(px, 0.5, rz);
-      pharmGroup.add(post);
+      dashTmp.position.set(px, 0.5, rz); dashTmp.scale.set(0.1, 1.0, 0.1); dashTmp.updateMatrix(); railMats.push(dashTmp.matrix.clone());
     }
   }
+  const railInst = new THREE.InstancedMesh(humpGeo, railMat, railMats.length);
+  railMats.forEach((m, i) => railInst.setMatrixAt(i, m));
+  pharmGroup.add(railInst);
   root.add(pharmGroup);
 
   // === RAGHU MOTORS (रघु मोटर्स) ===
@@ -404,32 +414,26 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   // === RIVER GHAT, IRON TRUSS BRIDGE & PEACOCK WEATHER VANE ===
   const ghatGroup = new THREE.Group();
   const trussMat = new THREE.MeshStandardMaterial({ color: "#383c3e", roughness: 0.65, metalness: 0.68 });
-  // 6 iron bridge girders spanning x = 68..118 at z = -86 (3rd girder features broken finial!)
+  // Batched iron bridge truss girders spanning x = 68..118 at z = -86 (1 draw call instead of ~36!)
+  const trussMats: THREE.Matrix4[] = [];
   for (let i = 0; i <= 5; i++) {
     const gx = 68 + i * 10;
     for (const gz of [-82.7, -89.3]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 4.8, 0.35), trussMat);
-      post.position.set(gx, 2.4, gz);
-      ghatGroup.add(post);
+      dashTmp.position.set(gx, 2.4, gz); dashTmp.rotation.set(0, 0, 0); dashTmp.scale.set(0.35, 4.8, 0.35); dashTmp.updateMatrix(); trussMats.push(dashTmp.matrix.clone());
       if (i < 5) {
-        const diag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 11.05, 0.22), trussMat);
-        diag.position.set(gx + 5, 2.4, gz);
-        diag.rotation.z = i % 2 === 0 ? 1.13 : -1.13;
-        ghatGroup.add(diag);
+        dashTmp.position.set(gx + 5, 2.4, gz); dashTmp.rotation.set(0, 0, i % 2 === 0 ? 1.13 : -1.13); dashTmp.scale.set(0.22, 11.05, 0.22); dashTmp.updateMatrix(); trussMats.push(dashTmp.matrix.clone());
       }
     }
-    const crossTop = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 6.9), trussMat);
-    crossTop.position.set(gx, 4.75, -86);
-    ghatGroup.add(crossTop);
+    dashTmp.position.set(gx, 4.75, -86); dashTmp.rotation.set(0, 0, 0); dashTmp.scale.set(0.32, 0.32, 6.9); dashTmp.updateMatrix(); trussMats.push(dashTmp.matrix.clone());
   }
-
-  for(const z of [-82.74,-89.26]) {
-    for(const y of [.46,1.05,4.7]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(50,.14,.16),trussMat);
-      bar.position.set(93,y,z);
-      ghatGroup.add(bar);
+  for (const z of [-82.74, -89.26]) {
+    for (const y of [0.46, 1.05, 4.7]) {
+      dashTmp.position.set(93, y, z); dashTmp.rotation.set(0, 0, 0); dashTmp.scale.set(50, 0.14, 0.16); dashTmp.updateMatrix(); trussMats.push(dashTmp.matrix.clone());
     }
   }
+  const trussInst = new THREE.InstancedMesh(humpGeo, trussMat, trussMats.length);
+  trussMats.forEach((m, i) => trussInst.setMatrixAt(i, m));
+  ghatGroup.add(trussInst);
 
   // Bridge concrete piers extending into the river
   const pierMat = new THREE.MeshStandardMaterial({ color: "#4e5250", roughness: 0.9 });
@@ -498,25 +502,28 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   ghatGroup.add(trunks, canopies);
   root.add(ghatGroup);
 
-  // Warm streetlamps alternating with cool tubes along Pharmacy & Market
-  const poleMat = new THREE.MeshStandardMaterial({ color: "#2d3238", roughness: 0.7 });
-  for (const [lx, lz, col] of [
+  // Batched streetlamp poles & bulbs (2 draw calls instead of 12!)
+  const lampSpecs: [number, number, string][] = [
     [4, 20.4, "#ffca80"],
     [48, 22, "#c8e0e8"],
     [82, 22, "#ffca80"],
     [120, 22, "#c8e0e8"],
     [34, -52, "#ffca80"],
     [12, -52, "#c8e0e8"]
-  ] as [number, number, string][]) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.6, 6), poleMat);
-    pole.position.set(lx, 2.8, lz);
-    const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 8, 6),
-      new THREE.MeshBasicMaterial({ color: col })
-    );
-    bulb.position.set(lx, 5.65, lz);
-    root.add(pole, bulb);
-  }
+  ];
+  const poleMat = new THREE.MeshStandardMaterial({ color: "#2d3238", roughness: 0.7 });
+  const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 5.6, 6);
+  const polesInst = new THREE.InstancedMesh(poleGeo, poleMat, lampSpecs.length);
+  const bulbGeo = new THREE.SphereGeometry(0.18, 8, 6);
+  const bulbsInst = new THREE.InstancedMesh(bulbGeo, new THREE.MeshBasicMaterial({ color: "#ffffff" }), lampSpecs.length);
+  lampSpecs.forEach(([lx, lz, col], i) => {
+    dashTmp.position.set(lx, 2.8, lz); dashTmp.rotation.set(0, 0, 0); dashTmp.scale.set(1, 1, 1); dashTmp.updateMatrix();
+    polesInst.setMatrixAt(i, dashTmp.matrix);
+    dashTmp.position.set(lx, 5.65, lz); dashTmp.updateMatrix();
+    bulbsInst.setMatrixAt(i, dashTmp.matrix);
+    bulbsInst.setColorAt(i, new THREE.Color(col));
+  });
+  root.add(polesInst, bulbsInst);
 
   // === Short-range Rain Streaks (lightweight count for smooth laptop FPS) ===
   const rainCount = 360;
@@ -543,12 +550,12 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   let rainDensityScale = 1.0;
 
   const landmarkPresets: [number, number, number, string, number][] = [
-    [0, 4.1, 7.6, "#ffad7a", 24],      // Naaz Cinema warm marquee
-    [22, 3.6, 32.8, "#d4f0f4", 26],    // Pharmacy cool fluorescent tubes (keeps sleepers crystal clear!)
-    [50, 3.8, -30.5, "#ffe2b0", 24],   // Raghu Motors
-    [152, 4.0, 23.5, "#ffd699", 24],   // Old Studio
-    [92, 4.5, -56, "#ffc77d", 24],     // Sadar Bazaar
-    [61, 4.4, -67, "#c4e4ea", 22]      // River Ghat pump house
+    [0, 4.1, 7.6, "#ffbc8c", 28],      // Naaz Cinema warm marquee
+    [22, 3.6, 32.8, "#d9f4f8", 30],    // Pharmacy cool fluorescent tubes (keeps sleepers & faces clear!)
+    [50, 3.8, -30.5, "#ffe6bc", 28],   // Raghu Motors
+    [152, 4.0, 23.5, "#ffddaa", 28],   // Old Studio
+    [92, 4.5, -56, "#ffd08c", 28],     // Sadar Bazaar
+    [61, 4.4, -67, "#ccecf2", 26]      // River Ghat pump house
   ];
   const tmpColor = new THREE.Color();
 
@@ -559,6 +566,11 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     naazLetterMeshes,
     ceilingFan,
     peacockVane,
+    cullGroups: [
+      { group: garageGroup, centerX: 50, centerZ: -28, radius: 135 },
+      { group: studioGroup, centerX: 150, centerZ: 26, radius: 145 },
+      { group: ghatGroup, centerX: 90, centerZ: -86, radius: 165 }
+    ],
     updateCinemaScreen(mode) {
       if (mode === currentScreenMode) return;
       currentScreenMode = mode;

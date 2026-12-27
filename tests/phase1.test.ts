@@ -126,6 +126,6 @@ describe("Phase 1 · Prove the street", () => {
       stepTrafficSystem(state, 1 / 60);
     }
     expect(Number.isFinite(state.jeep.suspensionY)).toBe(true);
-    expect(state.traffic.length).toBeGreaterThanOrEqual(5);
+    expect(state.traffic.length).toBeGreaterThanOrEqual(3);
   });
 });

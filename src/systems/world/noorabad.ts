@@ -498,7 +498,7 @@ export function createInitialActors(): ActorState[] {
       expression: "asleep"
     },
 
-    // Awake / seated bystanders for clear contrast in the night acceptance test
+    // Awake / seated bystanders (ambient density halved; projectionist, porter & 1 musician kept for story/collision)
     {
       id: "bystander.projectionist",
       role: "projectionist",
@@ -524,58 +524,6 @@ export function createInitialActors(): ActorState[] {
       gazeYaw: 0,
       gazePitch: 0,
       expression: "warm"
-    },
-    {
-      id: "bystander.tea_seller",
-      role: "tea_seller",
-      name: "Tea Seller",
-      nameHi: "चाय वाला",
-      protected: false,
-      position: { x: 52.5, y: 0, z: 19.5 },
-      yaw: -Math.PI / 2,
-      velocity: { x: 0, y: 0, z: 0 },
-      pose: "sit",
-      breathPhase: 1.3,
-      breathRate: 0.24,
-      height: 1.68,
-      build: "slim",
-      skinTone: "#996543",
-      garmentColor: "#d9ccb4",
-      garmentSecondary: "#5d564f",
-      garmentType: "shirt_trousers",
-      gender: "man",
-      ageGroup: "older",
-      inVehicle: false,
-      injured: false,
-      gazeYaw: 0,
-      gazePitch: 0,
-      expression: "neutral"
-    },
-    {
-      id: "bystander.pharmacy_wait",
-      role: "adult_bystander",
-      name: "Man waiting on steps",
-      nameHi: "सीढ़ियों पर बैठा आदमी",
-      protected: false,
-      position: { x: 26.5, y: 0.16, z: 32.8 },
-      yaw: Math.PI,
-      velocity: { x: 0, y: 0, z: 0 },
-      pose: "sit",
-      breathPhase: 2.1,
-      breathRate: 0.24,
-      height: 1.74,
-      build: "broad",
-      skinTone: "#a46f4a",
-      garmentColor: "#635a50",
-      garmentSecondary: "#323539",
-      garmentType: "shirt_trousers",
-      gender: "man",
-      ageGroup: "adult",
-      inVehicle: false,
-      injured: false,
-      gazeYaw: 0,
-      gazePitch: 0,
-      expression: "neutral"
     },
 
     // Unprotected adult pedestrian on road edge (for normal collision testing in Phase 3)
@@ -630,37 +578,12 @@ export function createInitialActors(): ActorState[] {
       gazeYaw: 0,
       gazePitch: 0,
       expression: "warm"
-    },
-    {
-      id: "ped.bazaar_dancer_2",
-      role: "procession",
-      name: "Wedding band horn player",
-      nameHi: "बाजा वाला",
-      protected: false,
-      position: { x: 89, y: 0, z: -54.5 },
-      yaw: Math.PI / 2,
-      velocity: { x: 0, y: 0, z: 0 },
-      pose: "stand",
-      breathPhase: 1.7,
-      breathRate: 0.28,
-      height: 1.75,
-      build: "average",
-      skinTone: "#9c6742",
-      garmentColor: "#a82d2d",
-      garmentSecondary: "#e6c35c",
-      garmentType: "uniform",
-      gender: "man",
-      ageGroup: "adult",
-      inVehicle: false,
-      injured: false,
-      gazeYaw: 0,
-      gazePitch: 0,
-      expression: "warm"
     }
   ];
 }
 
 export function createInitialTraffic(): TrafficVehicleState[] {
+  // Ambient traffic halved (6 -> 3) keeping rickshaw, late city bus, and oncoming milk van.
   return [
     {
       id: "traffic.rickshaw_1",
@@ -715,60 +638,6 @@ export function createInitialTraffic(): TrafficVehicleState[] {
       length: 4.5,
       width: 1.9,
       height: 2.2
-    },
-    {
-      id: "traffic.scooter_1",
-      kind: "scooter",
-      laneId: "lane.outbound_east",
-      progress: 0.32,
-      speed: 6.2,
-      maxSpeed: 8.0,
-      position: { x: 100, y: 0, z: 23.7 },
-      yaw: Math.PI / 2,
-      indicator: "none",
-      waiting: false,
-      stopTimer: 0,
-      color: "#4d6780",
-      accentColor: "#ced5dc",
-      length: 1.9,
-      width: 0.72,
-      height: 1.2
-    },
-    {
-      id: "traffic.bicycle_1",
-      kind: "bicycle",
-      laneId: "lane.oncoming_west",
-      progress: 0.25,
-      speed: 3.2,
-      maxSpeed: 3.8,
-      position: { x: 64.3, y: 0, z: -20 },
-      yaw: 0,
-      indicator: "none",
-      waiting: false,
-      stopTimer: 0,
-      color: "#29323a",
-      accentColor: "#8a5a3c",
-      length: 1.7,
-      width: 0.55,
-      height: 1.25
-    },
-    {
-      id: "traffic.handcart_1",
-      kind: "handcart",
-      laneId: "lane.outbound_east",
-      progress: 0.04,
-      speed: 1.4,
-      maxSpeed: 1.6,
-      position: { x: 4.6, y: 0, z: 18 },
-      yaw: 0,
-      indicator: "none",
-      waiting: false,
-      stopTimer: 0,
-      color: "#7a583b",
-      accentColor: "#50463c",
-      length: 2.1,
-      width: 1.15,
-      height: 1.05
     }
   ];
 }

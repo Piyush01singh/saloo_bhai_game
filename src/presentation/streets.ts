@@ -8,8 +8,10 @@ export function dressStreets(root: THREE.Group): void {
   shops.anisotropy = 4;
   shops.wrapS = THREE.RepeatWrapping;
   const facade = new THREE.MeshBasicMaterial({ map: shops, toneMapped: false });
-  const trim = new THREE.MeshStandardMaterial({ color: "#554b41" });
+  const trim = new THREE.MeshStandardMaterial({ color: "#554b41", roughness: 0.85 });
   const cube = new THREE.BoxGeometry();
+  const ledgeMatrices: THREE.Matrix4[] = [];
+  const tmpObj = new THREE.Object3D();
   function front(x: number, z: number, width: number, height: number, angle: number, offset: number) {
     const geo = new THREE.PlaneGeometry(width, height);
     const uv = geo.getAttribute("uv");
@@ -20,11 +22,11 @@ export function dressStreets(root: THREE.Group): void {
     row.rotation.y = angle;
     root.add(row);
     for (const y of [height * .48, height]) {
-      const ledge = new THREE.Mesh(cube, trim);
-      ledge.scale.set(width + .1, .12, .4);
-      ledge.position.set(x, y, z);
-      ledge.rotation.y = angle;
-      root.add(ledge);
+      tmpObj.position.set(x, y, z);
+      tmpObj.rotation.set(0, angle, 0);
+      tmpObj.scale.set(width + .1, .12, .4);
+      tmpObj.updateMatrix();
+      ledgeMatrices.push(tmpObj.matrix.clone());
     }
   }
   for (const {id, bounds: b} of NOORABAD_BUILDINGS) {
@@ -39,6 +41,14 @@ export function dressStreets(root: THREE.Group): void {
     } else if (id.includes("bazaar_south")) {
       front(x, b.minZ - .05, width, b.maxY, Math.PI, 1);
     }
+  }
+
+  // Batched shopfront trim ledges (1 draw call instead of ~40)
+  if (ledgeMatrices.length > 0) {
+    const ledges = new THREE.InstancedMesh(cube, trim, ledgeMatrices.length);
+    ledgeMatrices.forEach((m, i) => ledges.setMatrixAt(i, m));
+    ledges.instanceMatrix.needsUpdate = true;
+    root.add(ledges);
   }
 
   // Black and yellow kerbs, water tanks, rails and luminous marquee bulbs.
