@@ -6,7 +6,8 @@ import "../presentation/styles.css";
 
 import { createRouteMap } from "../presentation/routeMap";
 import { ChaseDialogue } from "../presentation/chaseDialogue";
-import { StoryVoice } from "../presentation/storyVoice";
+import { renderPauseMenu } from "./pauseMenu";
+import { closeResultCard, renderResultCard } from "./resultCard";
 import { renderTitle } from "../presentation/title";
 
 function bootstrap(): void {
@@ -140,9 +141,8 @@ function bootstrap(): void {
     }, 3400);
   };
 
-  const dialogue = new ChaseDialogue();
-  const dialogueVoice = new StoryVoice();
-  let lastCueScenario = "";
+  // say() and lastCue belong to the voice system; both are optional so the UI runs without them.
+  const dialogue: ChaseDialogue & { say?(cue: string): unknown; lastCue?: unknown } = new ChaseDialogue();
   const retryAudio = document.getElementById("retryAudio")!;
   const app = new GameApp(viewport, {
     onSceneChange(scene, elapsed) {
@@ -150,6 +150,11 @@ function bootstrap(): void {
       currentSceneElapsed = elapsed;
     },
     onToast: showToast,
+    onCue: (cue) => { dialogue.say?.(cue); },
+    onMenuPad(press) {
+      const target = modalRoot.querySelector<HTMLElement>(press.confirm ? "[data-pad-primary]" : "[data-pad-back]");
+      if (target && target.offsetParent !== null) target.click();
+    },
     onSnapshot(snap, meta) {
       const hideRetry = meta.inTitle || snap.paused || snap.suspended || app.audio.running || meta.settings.volumeMaster === 0;
       if (retryAudio.hidden !== hideRetry) retryAudio.hidden = hideRetry;
@@ -275,33 +280,13 @@ function bootstrap(): void {
       // Keep event-driven chase dialogue & audio triggers running with on-screen subtitles removed.
       // When no custom audio clip is uploaded for a scenario, play via local installed TTS voice only.
       const activeMg = app.getActiveMinigame();
-      const reaction = dialogue.update(
+      dialogue.update(
         snap,
         Boolean(meta.inTitle || meta.loading || currentScene || activeMg),
         meta.settings.volumeVoice * meta.settings.volumeMaster
       );
-      if (reaction) {
-        if (reaction.scenario !== lastCueScenario) {
-          lastCueScenario = reaction.scenario;
-          const useTts = !dialogue.hasActiveClip();
-          const spokeTts = useTts
-            ? dialogueVoice.update(
-                { id: reaction.scenario, startSec: 0, durationSec: 4.5, speaker: reaction.speaker, speakerHi: reaction.speakerHi, hi: reaction.hi, en: reaction.en, privateAudio: false },
-                meta.settings
-              )
-            : false;
-          (window as unknown as Record<string, unknown>).__REEL_RUN_LAST_CUE__ = {
-            scenario: reaction.scenario,
-            speaker: reaction.speaker,
-            hi: reaction.hi,
-            en: reaction.en,
-            hasLocalClip: dialogue.hasActiveClip(),
-            spokenViaTts: spokeTts
-          };
-        }
-      } else {
-        lastCueScenario = "";
-        dialogueVoice.stop();
+      if (dialogue.lastCue !== undefined) {
+        (window as unknown as Record<string, unknown>).__REEL_RUN_LAST_CUE__ = dialogue.lastCue;
       }
       if (cache.subDisplay !== "none") {
         cache.subDisplay = "none";
@@ -311,7 +296,7 @@ function bootstrap(): void {
       }
 
       // Modals (title / pause / scene skip / minigames)
-      const sig = `${meta.loading}|${meta.resumeChapter}|${meta.completedChapters.join(",")}|${meta.inTitle}|${snap.paused}|${currentScene?.id ?? ""}|${activeMg ?? ""}|${meta.unlockedChapters.join(",")}`;
+      const sig = `${meta.arcadeResult?.id ?? ""}|${meta.quickChase}|${meta.loading}|${meta.resumeChapter}|${meta.completedChapters.join(",")}|${meta.inTitle}|${snap.paused}|${currentScene?.id ?? ""}|${activeMg ?? ""}|${meta.unlockedChapters.join(",")}`;
       if (sig !== lastModalSignature) {
         lastModalSignature = sig;
         renderOverlay(app, meta, snap, currentScene, activeMg, modalRoot);
@@ -381,103 +366,14 @@ function renderOverlay(
     return;
   }
 
+  if (meta.arcadeResult) {
+    renderResultCard(root, app, meta.arcadeResult);
+    return;
+  }
+  closeResultCard();
+
   if (snap.paused) {
-    const volumes = [
-      ["volumeMaster", "Master volume"],
-      ["volumeAmbience", "Rain and road"],
-      ["volumeVoice", "Dialogue"]
-    ] as const;
-    root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="modal-card">
-          <div class="title-kicker">Paused &amp; Settings</div>
-          <div style="font-size:1.25rem; font-weight:700">${meta.chapterTitle}</div>
-          <div class="settings-grid">
-            ${volumes.map(([id, label]) => `<label class="settings-row">${label}
-              <input type="range" min="0" max="100" id="${id}" value="${Math.round(meta.settings[id] * 100)}">
-            </label>`).join("")}
-            <label class="settings-row">Read story dialogue aloud
-              <input type="checkbox" id="storyVoice" ${meta.settings.storyVoice !== false ? "checked" : ""}>
-            </label>
-            <small>Uses installed Hindi or English voices when available. Private scenes stay subtitled.</small>
-            <div class="settings-row">
-              <span>Subtitles</span>
-              <select id="setLang">
-                <option value="both" ${meta.settings.subtitleLanguage === "both" ? "selected" : ""}>Hindi + English</option>
-                <option value="hi" ${meta.settings.subtitleLanguage === "hi" ? "selected" : ""}>Hindi Only</option>
-                <option value="en" ${meta.settings.subtitleLanguage === "en" ? "selected" : ""}>English Only</option>
-              </select>
-            </div>
-            <div class="settings-row">
-              <span>Subtitle Size</span>
-              <select id="setSize">
-                <option value="small" ${meta.settings.subtitleSize === "small" ? "selected" : ""}>Small</option>
-                <option value="medium" ${meta.settings.subtitleSize === "medium" ? "selected" : ""}>Medium</option>
-                <option value="large" ${meta.settings.subtitleSize === "large" ? "selected" : ""}>Large</option>
-              </select>
-            </div>
-            <div class="settings-row">
-              <label for="setQual">Graphics quality</label>
-              <select id="setQual">
-                <option value="auto" ${meta.settings.adaptiveQuality ? "selected" : ""}>Auto · ${meta.renderTier}</option>
-                <option value="high" ${!meta.settings.adaptiveQuality && meta.settings.qualityTier === "high" ? "selected" : ""}>High</option>
-                <option value="medium" ${!meta.settings.adaptiveQuality && meta.settings.qualityTier === "medium" ? "selected" : ""}>Medium</option>
-                <option value="low" ${!meta.settings.adaptiveQuality && meta.settings.qualityTier === "low" ? "selected" : ""}>Low</option>
-              </select>
-            </div>
-            <div class="settings-row">
-              <span>Reduced Camera Shake</span>
-              <input type="checkbox" id="setShake" ${meta.settings.reducedShake ? "checked" : ""}>
-            </div>
-            <div class="settings-row">
-              <span>Speed Peripheral Blur</span>
-              <input type="checkbox" id="setBlur" ${meta.settings.motionBlur !== false ? "checked" : ""}>
-            </div>
-            <details class="reaction-settings">
-              <summary>Chase &amp; scenario audio (6 slots)</summary>
-              <label class="settings-row">Enable local voice clips<input id="reactionMasterToggle" type="checkbox" checked></label>
-              <div id="scenarioAudioList" class="scenario-audio-list"></div>
-              <small>Separate local clips saved on this device · 2 MB max · first 8 seconds · fictional Kabir only</small>
-            </details>
-          </div>
-          <div class="modal-actions">
-            <button id="resumeBtn" class="btn btn-primary">Resume</button>
-            <button id="cpBtn" class="btn">Restore Checkpoint</button>
-            <button id="titleBtn" class="btn">Main Menu</button>
-          </div>
-          <div style="font-size:0.68rem; color:#9aa8b2; border-top:1px solid rgba(255,255,255,0.1); padding-top:8px;">
-            Tribute photo: <a href="https://commons.wikimedia.org/wiki/File:Salman_Khan.jpg" target="_blank" rel="noopener" style="color:#eab44c">Bollywood Hungama</a> (CC BY 3.0) · Cast: <a href="https://grab3d.com/models/characters/" target="_blank" rel="noopener" style="color:#eab44c">Grab3D</a> (CC0) · Fallback: <a href="https://vinish.dev/free-3d-models/casual-people" target="_blank" rel="noopener" style="color:#eab44c">Vinish</a> (CC BY 4.0)
-          </div>
-        </div>
-      </div>
-    `;
-    for (const [id] of volumes) {
-      const slider = root.querySelector<HTMLInputElement>("#" + id)!;
-      const onChange = () => app.updateSettings({ [id]: slider.valueAsNumber / 100 });
-      slider.oninput = onChange;
-      slider.onchange = onChange;
-    }
-    root.querySelector("#storyVoice")?.addEventListener("change", e =>
-      app.updateSettings({ storyVoice: (e.target as HTMLInputElement).checked }));
-    root.querySelector("#setLang")?.addEventListener("change", (e) => app.updateSettings({ subtitleLanguage: (e.target as HTMLSelectElement).value as "both" | "hi" | "en" }));
-    root.querySelector("#setSize")?.addEventListener("change", (e) => app.updateSettings({ subtitleSize: (e.target as HTMLSelectElement).value as "small" | "medium" | "large" }));
-    root.querySelector("#setQual")?.addEventListener("change", (e) => {
-      const tier = (e.target as HTMLSelectElement).value;
-      if (tier === "auto") app.updateSettings({ adaptiveQuality: true, qualityTier: "medium" });
-      else if (tier === "low" || tier === "medium" || tier === "high") {
-        app.updateSettings({ adaptiveQuality: false, qualityTier: tier });
-      }
-    });
-    root.querySelector("#setShake")?.addEventListener("change", (e) => app.updateSettings({ reducedShake: (e.target as HTMLInputElement).checked }));
-    root.querySelector("#setBlur")?.addEventListener("change", (e) => app.updateSettings({ motionBlur: (e.target as HTMLInputElement).checked }));
-    root.querySelector("#resumeBtn")?.addEventListener("click", () => app.togglePause());
-    root.querySelector("#cpBtn")?.addEventListener("click", () => {
-      app.togglePause();
-      app.restoreCheckpoint();
-    });
-    root.querySelector("#titleBtn")?.addEventListener("click", () => {
-      app.showTitle();
-    });
+    renderPauseMenu(root, app, meta);
     return;
   }
 
