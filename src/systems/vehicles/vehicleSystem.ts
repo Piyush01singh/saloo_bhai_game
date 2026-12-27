@@ -38,8 +38,8 @@ export function stepJeepPhysics(state: SimCoreState, params: VehicleStepParams):
   const jeep = state.jeep;
   const rain = weatherToRainIntensity(state.weather);
 
-  // Wet grip reduces tire grip and lengthens braking distance noticeably
-  const surfaceGrip = lerp(1.0, 0.62, rain);
+  // Wet grip reduces tire grip and lengthens braking distance noticeably (parity with Rapier adapter)
+  const surfaceGrip = lerp(1.0, 0.58, rain);
   const driving = !state.playerOnFoot && jeep.starterReady;
 
   const targetThrottle = driving ? clamp(input.throttle, 0, 1) : 0;

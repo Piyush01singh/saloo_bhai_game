@@ -9,6 +9,7 @@ import {
   createInitialActors,
   createInitialWildlife
 } from "../src/systems/world";
+import { startQuickPursuit, stepResponseSystem } from "../src/systems/response";
 
 function makeState(weather: SimCoreState["weather"] = "clear"): SimCoreState {
   const jeep = createDefaultJeep();
@@ -177,5 +178,40 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
     expect(Number.isFinite(s.jeep.position.x)).toBe(true);
     expect(Number.isFinite(s.jeep.suspensionY)).toBe(true);
     expect(Math.abs(s.jeep.pitch)).toBeLessThan(0.25);
+  });
+
+  it("keeps single police jeep separated without overlap and gives clear non-graphic adult collision response", () => {
+    const s = makeState("rain");
+    s.jeep.position = { x: 20, y: 0, z: 26 };
+    s.jeep.yaw = Math.PI / 2;
+    s.jeep.speed = 10;
+    startQuickPursuit(s, 1, { x: 18, y: 0, z: 26 });
+
+    stepResponseSystem(s, createEmptyInput(), 1 / 60, 2, {
+      inScene: false,
+      inInterior: false,
+      colliders: NOORABAD_BUILDINGS,
+      bays: NOORABAD_PROTECTED_BAYS
+    });
+    const police = s.pursuit.units.find((u) => u.id === "police.jeep_1")!;
+    expect(police).toBeDefined();
+    expect(Math.hypot(police.position.x - s.jeep.position.x, police.position.z - s.jeep.position.z)).toBeGreaterThanOrEqual(4.0);
+    expect(s.pursuit.units.filter((u) => u.kind === "jeep")).toHaveLength(1);
+
+    // Adult collision nudges pedestrian safely clear & slows jeep; child stays protected
+    const adult = s.actors.find((a) => a.id.startsWith("walker.") && !a.protected)!;
+    adult.position = { x: 20.6, y: 0, z: 26.2 };
+    adult.injured = false;
+    const speedBefore = s.jeep.speed;
+    stepResponseSystem(s, createEmptyInput(), 1 / 60, 3, {
+      inScene: false,
+      inInterior: false,
+      colliders: NOORABAD_BUILDINGS,
+      bays: NOORABAD_PROTECTED_BAYS
+    });
+    expect(adult.injured).toBe(true);
+    expect(s.jeep.speed).toBeLessThan(speedBefore);
+    expect(Math.hypot(adult.position.x - s.jeep.position.x, adult.position.z - s.jeep.position.z)).toBeGreaterThanOrEqual(2.0);
+    expect(s.actors.filter((a) => a.ageGroup === "child").every((c) => !c.injured)).toBe(true);
   });
 });

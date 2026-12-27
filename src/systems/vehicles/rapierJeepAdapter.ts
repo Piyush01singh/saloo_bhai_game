@@ -203,13 +203,13 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
         SUSP_REST,
         WHEEL_RADIUS
       );
-      controller.setWheelSuspensionStiffness(i, 36);
-      controller.setWheelSuspensionCompression(i, 4.6);
-      controller.setWheelSuspensionRelaxation(i, 5.4);
-      controller.setWheelMaxSuspensionForce(i, 22000);
+      controller.setWheelSuspensionStiffness(i, wp.front ? 38 : 33);
+      controller.setWheelSuspensionCompression(i, 4.8);
+      controller.setWheelSuspensionRelaxation(i, 5.8);
+      controller.setWheelMaxSuspensionForce(i, 24000);
       controller.setWheelMaxSuspensionTravel(i, 0.24);
-      controller.setWheelSideFrictionStiffness(i, 1.35);
-      controller.setWheelFrictionSlip(i, 2.8);
+      controller.setWheelSideFrictionStiffness(i, 1.42);
+      controller.setWheelFrictionSlip(i, wp.front ? 2.9 : 2.75);
     }
 
     this.chassis = chassis;
@@ -274,13 +274,13 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
     const fz = Math.cos(euler.yaw);
     const forwardSpeed = lin.x * fx + lin.z * fz;
 
-    // Progressive steering with self-centering return
+    // Progressive speed-sensitive steering with self-centering return
     if (driving && Math.abs(input.steer) > 0.02) {
-      const speedFactor = clamp(1 - Math.abs(forwardSpeed) / 28, 0.45, 1);
+      const speedFactor = clamp(1 - Math.abs(forwardSpeed) / 30, 0.42, 1);
       const desired = clamp(input.steer, -1, 1) * MAX_STEER_ANGLE * speedFactor;
-      jeep.steerAngle = lerp(jeep.steerAngle, desired, Math.min(1, dt * 7.2));
+      jeep.steerAngle = lerp(jeep.steerAngle, desired, Math.min(1, dt * 7.4));
     } else {
-      const returnRate = 5.2 + Math.abs(forwardSpeed) * 0.45;
+      const returnRate = 5.4 + Math.abs(forwardSpeed) * 0.48;
       jeep.steerAngle = lerp(jeep.steerAngle, 0, Math.min(1, dt * returnRate));
     }
 
@@ -291,27 +291,28 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
     jeep.braking = false;
     jeep.reversing = false;
 
-    const maxDriveForce = 7400 * surfaceGrip;
-    const maxBrakeForce = 115 * surfaceGrip; // noticeable longer stops on wet roads!
+    const maxDriveForce = 7600 * surfaceGrip;
+    const maxBrakeForce = 122 * surfaceGrip; // noticeable longer stops on wet roads
 
     if (jeep.throttle > 0.02) {
       if (forwardSpeed < -0.3) {
-        frontBrake = maxBrakeForce * jeep.throttle * 1.1;
-        rearBrake = maxBrakeForce * jeep.throttle * 0.85;
+        frontBrake = maxBrakeForce * jeep.throttle * 1.22;
+        rearBrake = maxBrakeForce * jeep.throttle * 0.62;
         jeep.braking = true;
       } else if (forwardSpeed < MAX_FORWARD_SPEED) {
-        const taper = clamp(1 - forwardSpeed / (MAX_FORWARD_SPEED + 2.5), 0.12, 1);
+        const taper = clamp(1 - forwardSpeed / (MAX_FORWARD_SPEED + 2.5), 0.14, 1);
         engineForce = maxDriveForce * jeep.throttle * taper;
       }
     }
 
     if (jeep.brake > 0.02) {
       if (forwardSpeed > 0.35) {
-        frontBrake = Math.max(frontBrake, maxBrakeForce * jeep.brake * 1.15);
-        rearBrake = Math.max(rearBrake, maxBrakeForce * jeep.brake * 0.78);
+        // ~70/30 front-biased hydraulic brake balance matching short-wheelbase utility jeep
+        frontBrake = Math.max(frontBrake, maxBrakeForce * jeep.brake * 1.22);
+        rearBrake = Math.max(rearBrake, maxBrakeForce * jeep.brake * 0.58);
         jeep.braking = true;
       } else if (forwardSpeed > -MAX_REVERSE_SPEED) {
-        engineForce = -4200 * surfaceGrip * jeep.brake;
+        engineForce = -4350 * surfaceGrip * jeep.brake;
         jeep.reversing = true;
       }
     }
@@ -328,11 +329,16 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
       this.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
     }
 
-    // Update wheel grip, steering, drive & braking
+    // Update wheel grip, wet lateral traction, rear handbrake slip, steering, drive & braking
     const gripSlip = 2.9 * surfaceGrip;
+    const baseSideStiff = lerp(1.42, 0.94, rain);
+    const hbActive = jeep.handbrake > 0.15;
     for (let i = 0; i < 4; i++) {
       const isFront = i < 2;
-      this.controller.setWheelFrictionSlip(i, isFront ? gripSlip : gripSlip * 0.94);
+      const rearHbFactor = !isFront && hbActive ? 0.62 : 1.0;
+      const sideFactor = !isFront && hbActive ? 0.58 : 1.0;
+      this.controller.setWheelFrictionSlip(i, (isFront ? gripSlip : gripSlip * 0.94) * rearHbFactor);
+      this.controller.setWheelSideFrictionStiffness(i, baseSideStiff * sideFactor);
       this.controller.setWheelSteering(i, isFront ? jeep.steerAngle : 0);
       this.controller.setWheelEngineForce(i, isFront ? engineForce * 0.35 : engineForce * 0.65);
       this.controller.setWheelBrake(i, isFront ? frontBrake : rearBrake);
@@ -412,8 +418,8 @@ export class RapierJeepAdapter implements JeepPhysicsAdapter {
 
     const longAccel = (signedSpeed - prevSpeed) / Math.max(dt, 1e-4);
     const wheelSuspY = clamp(pos.y - CHASSIS_REST_Y, -0.08, 0.24);
-    const targetPitch = clamp(eAfter.pitch * 0.45 - longAccel * 0.01, -0.085, 0.085);
-    const targetRoll = clamp(eAfter.roll * 0.4 + angAfter.y * signedSpeed * 0.011, -0.075, 0.075);
+    const targetPitch = clamp(eAfter.pitch * 0.45 - longAccel * 0.012, -0.095, 0.095);
+    const targetRoll = clamp(eAfter.roll * 0.4 + angAfter.y * signedSpeed * 0.012, -0.08, 0.08);
 
     jeep.position.x = clamp(pos.x, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
     jeep.position.z = clamp(pos.z, WORLD_BOUNDS.minZ, WORLD_BOUNDS.maxZ);

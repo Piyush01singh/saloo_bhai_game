@@ -345,20 +345,41 @@ export function advancePursuitClock(
       const dz = target.z - unit.position.z;
       const d = Math.hypot(dx, dz);
       const searchSpeed = seesLive ? stats.maxSpeed : stats.maxSpeed * 0.78;
-      if (d > ARREST_RANGE_M * 0.85) {
+      // Keep cinematic standoff spacing while player is rolling; close in to arrest when slowed/on foot
+      const desiredStandOff = vehicleStoppedOrFoot ? ARREST_RANGE_M * 0.85 : 6.2;
+      if (d > desiredStandOff) {
         const desiredYaw = Math.atan2(dx, dz);
         const turnStep = wrapAngle(desiredYaw - unit.yaw);
-        unit.yaw = wrapAngle(unit.yaw + clamp(turnStep, -dt * 3.8, dt * 3.8));
+        const maxTurnRate = lerp(3.8, 2.2, clamp(unit.speed / 16, 0, 1));
+        unit.yaw = wrapAngle(unit.yaw + clamp(turnStep, -dt * maxTurnRate, dt * maxTurnRate));
         unit.speed = lerp(unit.speed, searchSpeed, Math.min(1, dt * stats.accelRate));
         unit.position.x += Math.sin(unit.yaw) * unit.speed * dt;
         unit.position.z += Math.cos(unit.yaw) * unit.speed * dt;
       } else {
-        unit.speed = lerp(unit.speed, 0, Math.min(1, dt * 5));
+        unit.speed = lerp(unit.speed, vehicleStoppedOrFoot ? 0 : Math.min(searchSpeed, Math.abs(state.jeep.speed)), Math.min(1, dt * 5));
         if (!seesLive) {
           // Sweep search cone at last-known corner when player hides
           unit.sweepAngle = Math.sin(p.elapsedSec * (0.9 + p.stars * 0.16)) * 0.45;
         } else {
           unit.sweepAngle = 0;
+        }
+      }
+
+      // Physical two-vehicle separation so the police jeep never clips into the player jeep or chase camera
+      if (!state.playerOnFoot) {
+        const vx = unit.position.x - state.jeep.position.x;
+        const vz = unit.position.z - state.jeep.position.z;
+        const vd = Math.hypot(vx, vz);
+        const minVehicleSep = 4.1;
+        if (vd < minVehicleSep) {
+          const nx = vd > 1e-4 ? vx / vd : -Math.sin(state.jeep.yaw);
+          const nz = vd > 1e-4 ? vz / vd : -Math.cos(state.jeep.yaw);
+          unit.position.x = state.jeep.position.x + nx * minVehicleSep;
+          unit.position.z = state.jeep.position.z + nz * minVehicleSep;
+          unit.speed *= 0.5;
+          if (Math.abs(state.jeep.speed) > 1.0) {
+            state.jeep.suspensionVel -= 0.75;
+          }
         }
       }
 
@@ -509,6 +530,25 @@ export function stepResponseSystem(
         if (guardDamageAllowed(state, actor, "vehicle")) {
           actor.injured = true;
           actor.pose = "injure";
+          // Clear, non-graphic response: move adult safely out of bumper path + tactile jeep thump/slowdown
+          const dx = actor.position.x - state.jeep.position.x;
+          const dz = actor.position.z - state.jeep.position.z;
+          const rightX = Math.cos(state.jeep.yaw);
+          const rightZ = -Math.sin(state.jeep.yaw);
+          const side = dx * rightX + dz * rightZ >= 0 ? 1 : -1;
+          let safePos: Vec3 = {
+            x: state.jeep.position.x + rightX * side * 2.25,
+            y: 0,
+            z: state.jeep.position.z + rightZ * side * 2.25
+          };
+          for (const c of colliders) {
+            const hit = resolveCircleAABBXZ(safePos, 0.45, c.bounds);
+            if (hit.hit) { safePos.x = hit.x; safePos.z = hit.z; }
+          }
+          safePos = clampAgainstProtectedBays(safePos, 0.45, bays);
+          actor.position = safePos;
+          state.jeep.speed *= 0.62;
+          state.jeep.suspensionVel -= 1.25;
           registerConfirmedIncident(state, actor.id, "adult", "vehicle", tick, actor.position);
         }
       }
