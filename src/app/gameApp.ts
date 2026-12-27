@@ -72,6 +72,7 @@ export function createDefaultSettings(): SettingsDTO {
     qualityTier: "medium",
     adaptiveQuality: true,
     reducedShake: false,
+    motionBlur: true,
     holdToFrame: true,
     assistedInteractions: true,
     volumeMaster: 0.7,

@@ -11,6 +11,7 @@ function bootstrap(): void {
   const root = document.getElementById("app")!;
   root.innerHTML = `
     <div id="viewport"></div>
+    <div id="motionBlur" aria-hidden="true"></div>
     <div id="screening" hidden><img src="./bridge.webp" alt="Uncropped B2 print"></div>
     <div id="hud" class="hud-layer">
       <div class="hud-top">
@@ -65,6 +66,8 @@ function bootstrap(): void {
   `;
 
   const viewport = document.getElementById("viewport")!;
+  const motionBlurEl = document.getElementById("motionBlur")!;
+  const prefersReducedMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const objChapter = document.getElementById("objChapter")!;
   const objTitle = document.getElementById("objTitle")!;
   const objSub = document.getElementById("objSub")!;
@@ -115,6 +118,7 @@ function bootstrap(): void {
     pursuitHtml: "",
     speedText: "",
     camText: "",
+    blurOpacity: "",
     actionDisplay: "",
     actionKey: "",
     actionText: "",
@@ -212,8 +216,13 @@ function bootstrap(): void {
         pursuitCard.style.display = "none";
       }
 
-      const spdTxt = `${Math.round(Math.abs(snap.jeep.speed) * 3.6)}`;
+      const spdKmh = Math.round(Math.abs(snap.jeep.speed) * 3.6);
+      const spdTxt = `${spdKmh}`;
       if (spdTxt !== cache.speedText) { cache.speedText = spdTxt; speedNum.textContent = spdTxt; }
+      const blurAllowed = !prefersReducedMotion && !meta.settings.reducedShake && meta.settings.motionBlur !== false && !meta.inTitle && !currentScene && !snap.playerOnFoot && meta.settings.qualityTier !== "low";
+      const blurAmt = blurAllowed && spdKmh > 16 ? Math.min(0.9, (spdKmh - 16) / 42) : 0;
+      const blurStr = blurAmt.toFixed(2);
+      if (blurStr !== cache.blurOpacity) { cache.blurOpacity = blurStr; motionBlurEl.style.opacity = blurStr; }
       const cTxt = `Cam: ${snap.cameraMode}`;
       if (cTxt !== cache.camText) { cache.camText = cTxt; camBtn.textContent = cTxt; }
 
@@ -376,6 +385,10 @@ function renderOverlay(
               <span>Reduced Camera Shake</span>
               <input type="checkbox" id="setShake" ${meta.settings.reducedShake ? "checked" : ""}>
             </div>
+            <div class="settings-row">
+              <span>Speed Peripheral Blur</span>
+              <input type="checkbox" id="setBlur" ${meta.settings.motionBlur !== false ? "checked" : ""}>
+            </div>
           </div>
           <div class="modal-actions">
             <button id="resumeBtn" class="btn btn-primary">Resume</button>
@@ -392,6 +405,7 @@ function renderOverlay(
     root.querySelector("#setSize")?.addEventListener("change", (e) => app.updateSettings({ subtitleSize: (e.target as HTMLSelectElement).value as "small" | "medium" | "large" }));
     root.querySelector("#setQual")?.addEventListener("change", (e) => app.updateSettings({ qualityTier: (e.target as HTMLSelectElement).value as "high" | "medium" | "low" }));
     root.querySelector("#setShake")?.addEventListener("change", (e) => app.updateSettings({ reducedShake: (e.target as HTMLInputElement).checked }));
+    root.querySelector("#setBlur")?.addEventListener("change", (e) => app.updateSettings({ motionBlur: (e.target as HTMLInputElement).checked }));
     root.querySelector("#resumeBtn")?.addEventListener("click", () => app.togglePause());
     root.querySelector("#cpBtn")?.addEventListener("click", () => {
       app.togglePause();

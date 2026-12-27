@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { SceneDef, QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
 import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
 import { GltfCastLibrary, updateGltfHumanRig, type GltfHumanRig } from "./gltfCast";
+import { WeatherEffectsSystem, buildNightCityEnvMap, buildWetReflectionStreaks } from "./effects";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
   buildJeepVisual,
@@ -19,6 +20,8 @@ export class NoorabadRenderer implements RendererPort {
   private env: NoorabadSceneRefs;
   private jeepVis: JeepVisual;
   private castLib = new GltfCastLibrary();
+  private weatherFx = new WeatherEffectsSystem();
+  private envMapTex: THREE.Texture | null = null;
   private humanRigs = new Map<string, HumanRig | GltfHumanRig>();
   private trafficMeshes = new Map<string, THREE.Group>();
   private wildlifeMeshes = new Map<string, THREE.Group>();
@@ -70,6 +73,8 @@ export class NoorabadRenderer implements RendererPort {
 
     this.env = buildNoorabadEnvironment();
     this.scene.add(this.env.root);
+    this.scene.add(buildWetReflectionStreaks());
+    this.scene.add(this.weatherFx.group);
 
     this.jeepVis = buildJeepVisual();
     this.scene.add(this.jeepVis.root);
@@ -103,6 +108,10 @@ export class NoorabadRenderer implements RendererPort {
       this.renderer.shadowMap.type = THREE.BasicShadowMap;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.38;
+      // Procedural night-city environment map for jeep paint, chrome, windshield & wet road reflections
+      this.envMapTex = buildNightCityEnvMap(this.renderer);
+      this.scene.environment = this.envMapTex;
+      this.scene.environmentIntensity = 0.65;
       container.innerHTML = "";
       container.appendChild(this.renderer.domElement);
     } catch {
@@ -128,6 +137,7 @@ export class NoorabadRenderer implements RendererPort {
       this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
     }
     this.env.setRainDensity(tier === "high" ? 1.0 : tier === "medium" ? 0.6 : 0.3);
+    this.weatherFx.setQuality(tier);
   }
 
   addOrbitDelta(dx: number, dy: number): void {
@@ -399,8 +409,17 @@ export class NoorabadRenderer implements RendererPort {
       for (const cg of this.env.cullGroups) cg.group.visible = true;
     }
 
-    // Rain centered around camera focus
+    // Rain streaks, batched tyre spray & ground rain splash rings
     this.env.updateRain(1 / 60, snapshot.rainIntensity, this.lastCamTarget);
+    this.weatherFx.update(
+      1 / 60,
+      snapshot.rainIntensity,
+      jeep.position,
+      jeep.yaw,
+      jeep.speed,
+      this.lastCamTarget,
+      this.camera.position
+    );
 
     this.renderer.render(this.scene, this.camera);
 
@@ -420,6 +439,8 @@ export class NoorabadRenderer implements RendererPort {
     this.trafficMeshes.clear();
     this.wildlifeMeshes.clear();
     this.pursuitMeshes.clear();
+    this.envMapTex?.dispose();
+    this.envMapTex = null;
     this.renderer?.dispose();
     this.renderer = null;
   }

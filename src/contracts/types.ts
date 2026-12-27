@@ -483,6 +483,7 @@ export interface SettingsDTO {
   qualityTier: QualityTier;
   adaptiveQuality: boolean;
   reducedShake: boolean;
+  motionBlur?: boolean;
   holdToFrame: boolean;
   assistedInteractions: boolean;
   volumeMaster: number;
