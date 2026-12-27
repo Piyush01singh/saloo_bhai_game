@@ -169,7 +169,7 @@ export function buildForest(backdrop: readonly { bounds: AABB }[]): Forest {
   scatter(grass, 180, -40, 34, -82, -60, 0.45, 0);
   for (let x = 14; x <= 62; x += 9.5) palms.push({ x, z: -94.4, s: 0.9 + rand() * 0.25, a: rand() * 6 });
   for (let x = 124; x <= 152; x += 9.5) palms.push({ x, z: -94.4, s: 0.9 + rand() * 0.25, a: rand() * 6 });
-  for (const [x, z] of [[-9.5, 20.5], [10, 21], [-27.5, -12], [-27.5, 24], [57, 19.3], [116, 19], [134, 33], [70, -50]]) {
+  for (const [x, z] of [[-9.5, 20.5], [10, 21], [-27.5, -12], [-27.5, 24], [57, 19.3], [116, 19], [70, -50]]) {
     if (distanceToRoadEdge(x, z) > 0.4 && !inside(x, z, NOORABAD_BUILDINGS, 0.5)) palms.push({ x, z, s: 0.95 + rand() * 0.2, a: rand() * 6 });
   }
 
