@@ -194,16 +194,16 @@ describe("Campaign and browser controls", () => {
     expect(s.pursuit.lastResult).toBe("escaped");
   });
 
-  it("starts Quick Chase immediately with two vehicles only and no invisible traffic colliders", () => {
+  it("starts Quick Chase immediately with one police jeep, street traffic and a clear road", () => {
     app.startQuickChase();
     expect(app.inTitle).toBe(false);
     expect(app.quickChase).toBe(true);
     expect(app.state.playerOnFoot).toBe(false);
-    expect(app.state.traffic).toHaveLength(0);
+    expect(app.state.traffic.length).toBeGreaterThanOrEqual(10);
     expect(app.state.pursuit.active).toBe(true);
     expect(app.state.pursuit.units.filter((u) => u.kind === "jeep")).toHaveLength(1);
 
-    // Even escalating to 5 stars + overlapping deer incident keeps strictly 1 police jeep!
+    // Escalating to 5 stars brings three police jeeps, overlapping deer incident included.
     for (let i = 0; i < 6; i++) {
       registerConfirmedIncident(app.state, `adult.${i}`, "adult", "vehicle", i + 1, { x: 10, y: 0, z: 26 });
     }
@@ -211,10 +211,9 @@ describe("Campaign and browser controls", () => {
     expect(app.state.pursuit.stars).toBe(5);
     expect(app.state.pursuit.activeServices).toContain("police");
     expect(app.state.pursuit.activeServices).toContain("ranger");
-    expect(app.state.pursuit.units.filter((u) => u.kind !== "rescue")).toHaveLength(1);
-    expect(app.state.traffic).toHaveLength(0);
+    expect(app.state.pursuit.units.filter((u) => u.kind !== "rescue")).toHaveLength(3);
 
-    // Verify driving across former traffic lane positions encounters zero phantom bumper slowdown
+    // Verify an empty stretch of road has no phantom bumper slowdown
     app.state.jeep.position = { x: 18, y: 0, z: 23.7 };
     app.state.jeep.yaw = Math.PI / 2;
     app.state.jeep.speed = 8;

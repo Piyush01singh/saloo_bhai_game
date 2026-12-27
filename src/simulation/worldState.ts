@@ -79,7 +79,10 @@ export function createInitialJeepState(transform: Transform): JeepState {
     engineRpm: 800,
     wheelSpin: 0,
     braking: false,
-    reversing: false
+    reversing: false,
+    nitro: 1,
+    nitroActive: false,
+    damage: 0
   };
 }
 
