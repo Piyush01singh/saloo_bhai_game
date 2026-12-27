@@ -44,6 +44,7 @@ function bootstrap(): void {
           <div class="objective-sub" id="objSub"></div>
         </div>
         <div class="hud-top-right">
+          <div class="hud-card pursuit-hud" id="pursuitCard" style="display:none"></div>
           <div class="hud-card mini-map" id="miniMap"></div>
           <button id="pauseBtn" class="btn">Esc</button>
         </div>
@@ -86,6 +87,7 @@ function bootstrap(): void {
   const objTitle = document.getElementById("objTitle")!;
   const objSub = document.getElementById("objSub")!;
   const miniMap = document.getElementById("miniMap")!;
+  const pursuitCard = document.getElementById("pursuitCard")!;
   const subtitleBox = document.getElementById("subtitleBox")!;
   const speedNum = document.getElementById("speedNum")!;
   const actionBtn = document.getElementById("actionBtn")!;
@@ -126,6 +128,25 @@ function bootstrap(): void {
       }
 
       miniMap.innerHTML = renderRouteMap(snap);
+      if (snap.pursuit.active) {
+        const rem = Math.max(0, Math.ceil(snap.pursuit.deadlineSec - snap.pursuit.elapsedSec));
+        const stars = "★".repeat(snap.pursuit.stars) + "☆".repeat(Math.max(0, 5 - snap.pursuit.stars));
+        const badges = snap.pursuit.activeServices
+          .map((s) => `<span class="badge badge-${s}">${s}</span>`)
+          .join(" ");
+        const unseenTxt = snap.pursuit.anyObserverSeesPlayer
+          ? "SPOTTED"
+          : `UNSEEN ${snap.pursuit.unseenSec.toFixed(1)}s / 15s`;
+        pursuitCard.style.display = "flex";
+        pursuitCard.innerHTML = `
+          <div>
+            <div class="pursuit-stars">${stars}</div>
+            <div style="font-size:0.72rem; margin-top:2px;">${badges} <span>${rem}s</span> · <span>${unseenTxt}</span></div>
+          </div>
+        `;
+      } else {
+        pursuitCard.style.display = "none";
+      }
       speedNum.textContent = `${Math.round(Math.abs(snap.jeep.speed) * 3.6)}`;
       camBtn.textContent = `Cam: ${snap.cameraMode}`;
 

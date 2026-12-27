@@ -19,6 +19,7 @@ import {
 } from "../simulation";
 import { seatAllParty, stepActorsSystem, tryBoardJeep, tryExitJeep } from "../systems/actors";
 import { applyPresetEffects, evaluateActionPreset } from "../systems/interactions";
+import { stepResponseSystem } from "../systems/response";
 import { stepJeepPhysics, stepTrafficSystem } from "../systems/vehicles";
 import {
   NOORABAD_BUILDINGS,
@@ -94,6 +95,12 @@ export class GameApp {
   private safeCheckpoint: SaveDTO | null = null;
   private activeMinigame: string | null = null;
   private lastNearestToast = "";
+  private lastFirearmCheck = {
+    allowed: false,
+    blockedReason: null as string | null,
+    aimingAtProtected: false,
+    aimHitTarget: null as { id: string; kind: "adult" | "deer" | "none"; position: { x: number; y: number; z: number } } | null
+  };
   private listeners: (() => void)[] = [];
 
   constructor(viewport: HTMLElement, private callbacks: GameAppCallbacks) {
@@ -249,7 +256,29 @@ export class GameApp {
     stepActorsSystem(this.state, inp, dt, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS);
     stepTrafficSystem(this.state, dt);
 
-    // Auto-complete drive step once player arrives stopped with party + required items
+    const prevPursuitActive = this.state.pursuit.active;
+    this.lastFirearmCheck = stepResponseSystem(this.state, inp, dt, this.clock.getTick(), {
+      inScene: Boolean(this.activeScene),
+      inInterior: false,
+      colliders: NOORABAD_BUILDINGS,
+      bays: NOORABAD_PROTECTED_BAYS
+    });
+
+    if (prevPursuitActive && !this.state.pursuit.active) {
+      const result = this.state.pursuit.lastResult;
+      if (result === "escaped") {
+        this.callbacks.onToast("Escaped! Pursuit cleared.");
+      } else if (result === "caught" || result === "timeout") {
+        this.runner.handleEvent(
+          { type: "PursuitEnded", result, tick: this.clock.getTick() },
+          false
+        );
+        this.restoreCheckpoint();
+        this.callbacks.onToast(result === "caught" ? "Detained! Restored checkpoint." : "Time expired! Restored checkpoint.");
+      }
+    }
+
+    // Auto-complete drive step once player arrives stopped with party + required items (blocked during pursuit!)
     const preset = this.runner.getCurrentPreset();
     if (preset && preset.action === "drive" && !this.freeDrive) {
       const ev = evaluateActionPreset(this.state, preset);
@@ -544,10 +573,10 @@ export class GameApp {
       playerVelocity: this.state.playerVelocity,
       playerCarrying: this.state.playerCarrying,
       firearmEquipped: this.state.firearmEquipped,
-      firearmAllowed: false,
-      firearmBlockedReason: null,
-      aimingAtProtected: false,
-      aimHitTarget: null,
+      firearmAllowed: this.lastFirearmCheck.allowed,
+      firearmBlockedReason: this.lastFirearmCheck.blockedReason,
+      aimingAtProtected: this.lastFirearmCheck.aimingAtProtected,
+      aimHitTarget: this.lastFirearmCheck.aimHitTarget,
       jeep: this.state.jeep,
       actors: this.state.actors,
       traffic: this.state.traffic,
