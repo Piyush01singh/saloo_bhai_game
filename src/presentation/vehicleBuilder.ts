@@ -28,9 +28,9 @@ export function buildJeepVisual(): JeepVisual {
   root.add(chassis);
 
   const redPaint = new THREE.MeshStandardMaterial({
-    color: "#9f241f",
-    roughness: 0.36,
-    metalness: 0.38
+    color: "#a8241d",
+    roughness: 0.3,
+    metalness: 0.42
   });
   const darkMetal = new THREE.MeshStandardMaterial({
     color: "#22252a",
@@ -88,25 +88,62 @@ export function buildJeepVisual(): JeepVisual {
     chassis.add(slot);
   }
 
+  // Steel bumpers, rear gate, wheel arches, mirrors and a mounted spare.
+  const chrome = new THREE.MeshStandardMaterial({ color: "#acb9be", roughness: .34, metalness: .55 });
+  const trim = (x:number,y:number,z:number,w:number,h:number,d:number,mat: THREE.Material) => {
+    const part = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+    part.position.set(x,y,z);
+    chassis.add(part);
+  };
+  for (const side of [-1,1]) {
+    trim(0,.36,side*2,1.92,.13,.16,chrome);
+    trim(side*.86,.82,1.25,.37,.09,1.18,redPaint);
+    trim(side*.86,.82,-1.18,.37,.09,1.18,redPaint);
+    trim(side*.94,.36,0,.19,.09,1.5,darkMetal);
+    trim(side*.81,1,-1.06,.09,.32,1.71,redPaint);
+    trim(side*.94,1.26,.48,.3,.034,.04,chrome);
+    trim(side*1.08,1.31,.48,.19,.16,.05,darkMetal);
+    trim(side*1.08,1.31,.45,.16,.13,.018,chrome);
+    trim(side*.67,.53,-1.94,.26,.06,.04,chrome);
+  }
+  trim(0,1,-1.88,1.64,.26,.1,redPaint);
+  const spare = new THREE.Mesh(new THREE.TorusGeometry(.292,.113,10,28),darkMetal);
+  spare.position.set(.14,1.1,-2.05);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(.19,.19,.15,18),chrome);
+  hub.rotation.x=Math.PI/2;
+  hub.position.copy(spare.position);
+  chassis.add(spare,hub);
+  const axle = new THREE.Mesh(new THREE.CylinderGeometry(.078,.078,.18,12),darkMetal);
+  axle.rotation.x=Math.PI/2;
+  axle.position.copy(spare.position);
+  chassis.add(axle);
+
   // Windshield frame (open-top classic jeep)
   const wsFrame = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.08, 0.08), darkMetal);
-  wsFrame.position.set(0, 1.68, 0.56);
-  const wsLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.74, 0.08), darkMetal);
-  wsLeft.position.set(0.79, 1.32, 0.58);
-  const wsRight = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.74, 0.08), darkMetal);
-  wsRight.position.set(-0.79, 1.32, 0.58);
+  wsFrame.position.set(0, 2.03, 0.56);
+  const wsLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.09, 0.08), darkMetal);
+  wsLeft.position.set(0.79, 1.49, 0.58);
+  const wsRight = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.09, 0.08), darkMetal);
+  wsRight.position.set(-0.79, 1.49, 0.58);
   const glass = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.5, 0.64),
-    new THREE.MeshPhysicalMaterial({
-      color: "#b7d3dc",
+    new THREE.PlaneGeometry(1.5, 1.01),
+    new THREE.MeshStandardMaterial({
+      color: "#a8c9d6",
       transparent: true,
-      opacity: 0.28,
-      roughness: 0.08,
-      metalness: 0.1
+      opacity: 0.16,
+      roughness: 0.12,
+      metalness: 0.55
     })
   );
-  glass.position.set(0, 1.32, 0.58);
+  glass.position.set(0, 1.49, 0.58);
   chassis.add(wsFrame, wsLeft, wsRight, glass);
+  // Dual windshield wipers
+  for (const wx of [-0.36, 0.28]) {
+    const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.024, 0.02), darkMetal);
+    wiper.position.set(wx, 1.08, 0.605);
+    wiper.rotation.z = 0.22;
+    chassis.add(wiper);
+  }
 
   // Rear roll bar (open top!)
   const rollTop = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.07, 0.07), darkMetal);
@@ -153,7 +190,7 @@ export function buildJeepVisual(): JeepVisual {
 
   // Rearview mirror with center stem notch
   const mirror = new THREE.Group();
-  mirror.position.set(0, 1.56, 0.52);
+  mirror.position.set(0, 1.87, 0.52);
   const mirrorStem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12), darkMetal);
   mirrorStem.position.y = 0.06;
   const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.09, 0.03), darkMetal);
@@ -202,15 +239,32 @@ export function buildJeepVisual(): JeepVisual {
   hlR.position.set(-0.48, 0.78, 1.97);
   chassis.add(hlL, hlR);
 
-  const headlightLeft = new THREE.SpotLight("#ffebd0", 38, 42, Math.PI / 5.2, 0.65, 1.25);
-  headlightLeft.position.set(0.48, 0.82, 1.95);
-  headlightLeft.target.position.set(0.5, 0.1, 18);
+  // Consolidated single forward headlamp SpotLight (Phase B: halves spotlight shader cost!)
+  // Both chrome headlight bezels remain visually lit with warm glass lenses.
+  const headlightLeft = new THREE.SpotLight("#ffebd0", 48, 46, Math.PI / 4.4, 0.65, 1.2);
+  headlightLeft.position.set(0, 0.84, 1.98);
+  headlightLeft.target.position.set(0, 0.0, 20);
   chassis.add(headlightLeft, headlightLeft.target);
 
-  const headlightRight = new THREE.SpotLight("#ffebd0", 38, 42, Math.PI / 5.2, 0.65, 1.25);
-  headlightRight.position.set(-0.48, 0.82, 1.95);
-  headlightRight.target.position.set(-0.5, 0.1, 18);
-  chassis.add(headlightRight, headlightRight.target);
+  const headlightRight = new THREE.SpotLight("#ffebd0", 0, 1, Math.PI / 6, 1, 1);
+  headlightRight.visible = false;
+  chassis.add(headlightRight);
+
+  // Subtle translucent headlight beam cones on road surface
+  const beamGeo = new THREE.PlaneGeometry(2.6, 11.5);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: "#fff0cb",
+    transparent: true,
+    opacity: 0.07,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  for (const bx of [-0.48, 0.48]) {
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.rotation.x = -Math.PI / 2;
+    beam.position.set(bx * 1.15, 0.06, 7.6);
+    chassis.add(beam);
+  }
 
   // Warm interior map lamp (turns on in Ch 2!)
   const mapLamp = new THREE.PointLight("#ffd08a", 0, 3.2);
@@ -304,19 +358,18 @@ export function updateJeepVisual(vis: JeepVisual, jeep: JeepState): void {
   vis.dashPanel.rotation.x = jeep.dashOpen ? 1.15 : 0;
   vis.dashPanel.position.y = jeep.dashOpen ? 0.94 : 1.0;
   vis.bonnet.rotation.x = jeep.bonnetOpen ? -0.95 : 0;
-  vis.earthStrap.material = new THREE.MeshStandardMaterial({
-    color: jeep.earthStrapTight ? "#c99f54" : "#805c30",
-    roughness: 0.45,
-    metalness: 0.8
-  });
+  (vis.earthStrap.material as THREE.MeshStandardMaterial).color.set(
+    jeep.earthStrapTight ? "#c99f54" : "#805c30"
+  );
 
-  vis.headlightLeft.intensity = jeep.headlightsOn ? 38 : 0;
-  vis.headlightRight.intensity = jeep.headlightsOn ? 38 : 0;
+  vis.headlightLeft.intensity = jeep.headlightsOn ? 48 : 0;
+  vis.headlightRight.intensity = 0;
+  vis.mapLamp.visible = jeep.mapLampOn;
   vis.mapLamp.intensity = jeep.mapLampOn ? 3.2 : 0;
   vis.dryCase.visible = jeep.dryCaseHasSix;
   vis.b2Case.visible = jeep.dryCaseHasB2;
 
-  const blColor = jeep.braking ? 0xff2b20 : jeep.reversing ? 0xffe4b8 : 0x6b1512;
+  const blColor = jeep.braking ? 0xff2b20 : jeep.reversing ? 0xffe4b8 : 0xff3721;
   for (const bl of vis.brakeLights) {
     (bl.material as THREE.MeshBasicMaterial).color.setHex(blColor);
   }
@@ -329,15 +382,55 @@ export function buildTrafficMesh(tv: TrafficVehicleState): THREE.Group {
   const bodyMat = new THREE.MeshStandardMaterial({ color: tv.color, roughness: 0.55, metalness: 0.25 });
   const accentMat = new THREE.MeshStandardMaterial({ color: tv.accentColor, roughness: 0.5 });
 
-  const base = new THREE.Mesh(new THREE.BoxGeometry(tv.width, tv.height * 0.55, tv.length), bodyMat);
-  base.position.y = 0.35 + tv.height * 0.27;
-  base.castShadow = true;
-  g.add(base);
-
-  if (tv.kind === "rickshaw" || tv.kind === "bus" || tv.kind === "milk_van") {
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(tv.width * 0.96, tv.height * 0.42, tv.length * 0.9), accentMat);
-    canopy.position.y = 0.35 + tv.height * 0.72;
-    g.add(canopy);
+  const {width:w,height:h,length:d} = tv;
+  const rubber = new THREE.MeshStandardMaterial({color:"#171a1a"});
+  const windows = new THREE.MeshStandardMaterial({color:"#2c4854", roughness:.23});
+  const part = (x:number,y:number,z:number,a:number,b:number,c:number,mat: THREE.Material) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(a,b,c),mat);
+    mesh.position.set(x,y,z);
+    g.add(mesh);
+  };
+  const auto = tv.kind === "rickshaw";
+  const bus = tv.kind === "bus";
+  const van = tv.kind === "milk_van";
+  const radius = bus ? .46 : van ? .34 : .24;
+  for (const sign of [-1,1]) {
+    const front = sign===1;
+    const xs = auto && front || !(auto||bus||van) ? [0] : [-w*.46,w*.46];
+    for (const x of xs) {
+      const tyre = new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,.19,16),rubber);
+      tyre.rotation.z = Math.PI/2;
+      tyre.position.set(x,radius,sign*d*.33);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius*.52,radius*.52,.2,10),accentMat);
+      tyre.add(hub);
+      g.add(tyre);
+    }
+  }
+  if (tv.kind === "handcart") {
+    part(0,.52,0,w,.16,d,bodyMat);
+    for(const side of [-1,1]) {
+      part(side*w*.48,.67,0,.06,.22,d,bodyMat);
+      part(side*w*.37,.52,-d*.65,.07,.07,d*.6,bodyMat);
+    }
+    const fruit = new THREE.MeshStandardMaterial({color:"#ef9220"});
+    for(let i=0; i<12; i++) {
+      const orange = new THREE.Mesh(new THREE.SphereGeometry(.108,8,6),fruit);
+      orange.position.set(((i%3)-1)*.23,.68,(Math.floor(i/3)-1.5)*.26);
+      g.add(orange);
+    }
+    return g;
+  }
+  part(0,h*.39,0,w,h*.46,d,bodyMat);
+  if (auto || bus || van) {
+    part(0,h*.77,0,w*.94,h*.36,d*.92,windows);
+    part(0,h*.95,0,w,.13,d*.96,accentMat);
+    part(0,h*.56,0,w+.02,.09,d+.02,accentMat);
+    const n = bus ? 8 : 3;
+    for(let j=0;j<n;j++) part(0,h*.78,d*.91*(j/(n-1)-.5),w*.96,h*.33,.07,accentMat);
+    if(van) part(0,h*.75,-d*.15,w,h*.46,d*.66,bodyMat);
+    if(auto) part(0,h*.71,-d*.45,w*.98,h*.34,.18,accentMat);
+    const tail = new THREE.MeshBasicMaterial({color:"#ff4931"});
+    for (const side of [-1,1]) part(side*w*.39,h*.38,-d*.502,.14,.12,.05,tail);
   }
 
   // Headlight glow

@@ -1,3 +1,4 @@
+import { dressStreets } from "./streets";
 import * as THREE from "three";
 import { NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS, NOORABAD_ROADS, NOORABAD_SPEED_HUMPS } from "../systems/world/noorabad";
 import {
@@ -27,7 +28,7 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   // Dark night ground plane with subtle wet reflection feel
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(420, 320),
-    new THREE.MeshStandardMaterial({ color: "#151a1c", roughness: 0.94, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({ color: "#293740", roughness: 0.94, metalness: 0.04 })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(70, -0.02, -30);
@@ -44,7 +45,8 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     })
   );
   river.rotation.x = -Math.PI / 2;
-  river.position.set(92, -1.8, -86);
+  river.position.set(93, .003, -86);
+  river.scale.set(.276,1,1);
   root.add(river);
 
   // Wet Asphalt PBR textures shared across roads
@@ -52,8 +54,8 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphalt.map,
     roughnessMap: asphalt.roughnessMap,
-    roughness: 0.58,
-    metalness: 0.18
+    roughness: 0.72,
+    metalness: 0.14
   });
   const forestRoadMat = new THREE.MeshStandardMaterial({
     color: "#22241f",
@@ -104,6 +106,8 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     hump.receiveShadow = true;
     root.add(hump);
   }
+
+  dressStreets(root);
 
   // Building shells
   const brickTex = createBrickTexture();
@@ -190,7 +194,9 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   const puddle = new THREE.Mesh(
     new THREE.CircleGeometry(3.4, 24),
     new THREE.MeshStandardMaterial({
-      color: "#3d1b19",
+      color: "#502b28",
+      opacity: .28,
+      transparent: true,
       roughness: 0.05,
       metalness: 0.85
     })
@@ -199,10 +205,11 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   puddle.position.set(0.4, 0.045, 9.8);
   naazGroup.add(puddle);
 
-  // Warm marquee light
-  const naazLight = new THREE.PointLight("#ffad7a", 28, 28, 1.4);
-  naazLight.position.set(0, 4.1, 7.6);
-  naazGroup.add(naazLight);
+  // === Dynamic Light Budget (Phase B): 1 roaming landmark PointLight replaces 9 static PointLights! ===
+  // Warm/cool additive ground spill pools in streets.ts provide rich local illumination across all districts.
+  const landmarkLight = new THREE.PointLight("#ffad7a", 24, 30, 1.35);
+  landmarkLight.position.set(0, 4.1, 7.6);
+  root.add(landmarkLight);
 
   // Auto stand painted sign
   const autoSign = new THREE.Mesh(
@@ -242,7 +249,7 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   pharmGroup.add(pharmAwning);
 
   const pharmSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.5, 2.0),
+    new THREE.PlaneGeometry(7.5, 1.6),
     new THREE.MeshBasicMaterial({
       map: createSignTexture({
         bg: "#15472f",
@@ -254,22 +261,18 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
       })
     })
   );
-  pharmSign.position.set(16.2, 4.85, 36.2);
+  pharmSign.position.set(16.2, 3.88, 32.64);
   pharmSign.rotation.y = Math.PI;
   pharmGroup.add(pharmSign);
 
-  // Soft cool tube lights + broad awning bounce fill (NO harsh bloom, dark fabric stays readable!)
+  // Soft cool tube light meshes + awning bounce glow (lit efficiently by roaming landmark fill!)
   for (const lx of [12, 18, 32, 38]) {
     const tube = new THREE.Mesh(
       new THREE.BoxGeometry(2.4, 0.08, 0.14),
-      new THREE.MeshBasicMaterial({ color: "#d6eef0" })
+      new THREE.MeshBasicMaterial({ color: "#e4f7f9" })
     );
     tube.position.set(lx, 3.45, 33.4);
     pharmGroup.add(tube);
-
-    const fill = new THREE.PointLight("#cce4ea", 18, 18, 1.3);
-    fill.position.set(lx, 3.2, 33.0);
-    pharmGroup.add(fill);
   }
 
   // Continuous iron safety rails & bollards guarding BOTH protected bays!
@@ -337,9 +340,6 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   }
   garageGroup.add(ceilingFan);
 
-  const garageLight = new THREE.PointLight("#ffe2b0", 24, 22, 1.3);
-  garageLight.position.set(0, 3.8, -2.5);
-  garageGroup.add(garageLight);
   root.add(garageGroup);
 
   // === OLD STUDIO & CUTTING ROOM ===
@@ -382,9 +382,6 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   studioSign.rotation.y = Math.PI;
   studioGroup.add(studioSign);
 
-  const studioLight = new THREE.PointLight("#ffd699", 22, 24, 1.25);
-  studioLight.position.set(2, 4.0, -2.5);
-  studioGroup.add(studioLight);
   root.add(studioGroup);
 
   // === SADAR BAZAAR (सदर बाज़ार) ===
@@ -404,10 +401,6 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   bazaarSign.rotation.y = Math.PI / 2;
   root.add(bazaarSign);
 
-  const bazaarLight = new THREE.PointLight("#ffc77d", 24, 28, 1.3);
-  bazaarLight.position.set(92, 4.5, -56);
-  root.add(bazaarLight);
-
   // === RIVER GHAT, IRON TRUSS BRIDGE & PEACOCK WEATHER VANE ===
   const ghatGroup = new THREE.Group();
   const trussMat = new THREE.MeshStandardMaterial({ color: "#383c3e", roughness: 0.65, metalness: 0.68 });
@@ -419,15 +412,31 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
       post.position.set(gx, 2.4, gz);
       ghatGroup.add(post);
       if (i < 5) {
-        const diag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 6.2, 0.22), trussMat);
+        const diag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 11.05, 0.22), trussMat);
         diag.position.set(gx + 5, 2.4, gz);
-        diag.rotation.z = i % 2 === 0 ? 0.85 : -0.85;
+        diag.rotation.z = i % 2 === 0 ? 1.13 : -1.13;
         ghatGroup.add(diag);
       }
     }
     const crossTop = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 6.9), trussMat);
     crossTop.position.set(gx, 4.75, -86);
     ghatGroup.add(crossTop);
+  }
+
+  for(const z of [-82.74,-89.26]) {
+    for(const y of [.46,1.05,4.7]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(50,.14,.16),trussMat);
+      bar.position.set(93,y,z);
+      ghatGroup.add(bar);
+    }
+  }
+
+  // Bridge concrete piers extending into the river
+  const pierMat = new THREE.MeshStandardMaterial({ color: "#4e5250", roughness: 0.9 });
+  for (const px of [78, 93, 108]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 7.6), pierMat);
+    pier.position.set(px, -1.05, -86);
+    ghatGroup.add(pier);
   }
 
   // Pump house board: नदी घाट · River Ghat
@@ -458,10 +467,6 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   peacockVane.add(vaneMast, vaneBird);
   ghatGroup.add(peacockVane);
 
-  const ghatLight = new THREE.PointLight("#c4e4ea", 22, 24, 1.3);
-  ghatLight.position.set(61, 4.4, -67);
-  ghatGroup.add(ghatLight);
-
   // Instanced rain-dark trees bordering the forest road & river
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 4.2, 6);
   const trunkMat = new THREE.MeshStandardMaterial({ color: "#2e241b", roughness: 0.95 });
@@ -471,6 +476,12 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     [142, -74], [134, -96], [122, -97], [156, -78], [158, -94],
     [48, -96], [36, -96], [24, -76], [18, -96], [8, -74], [160, -28]
   ];
+  // A wooded riverbank separates the iron bridge from the bazaar.
+  for (let i = 0; i < 42; i++) {
+    const tx = 39 + i * 2.02;
+    if (tx < 55 || tx > 67) treeCoords.push([tx, -77 + Math.sin(i*2)*1.6]);
+    if (tx < 87 || tx > 101) treeCoords.push([tx, -96 + Math.sin(i*.9)*1.8]);
+  }
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCoords.length);
   const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCoords.length);
   const dummy = new THREE.Object3D();
@@ -490,7 +501,7 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   // Warm streetlamps alternating with cool tubes along Pharmacy & Market
   const poleMat = new THREE.MeshStandardMaterial({ color: "#2d3238", roughness: 0.7 });
   for (const [lx, lz, col] of [
-    [6, 22, "#ffca80"],
+    [4, 20.4, "#ffca80"],
     [48, 22, "#c8e0e8"],
     [82, 22, "#ffca80"],
     [120, 22, "#c8e0e8"],
@@ -507,8 +518,8 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     root.add(pole, bulb);
   }
 
-  // === Short-range Rain Streaks ===
-  const rainCount = 900;
+  // === Short-range Rain Streaks (lightweight count for smooth laptop FPS) ===
+  const rainCount = 360;
   const rainGeo = new THREE.BufferGeometry();
   const rainPositions = new Float32Array(rainCount * 6);
   for (let i = 0; i < rainCount; i++) {
@@ -530,6 +541,16 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
 
   let currentScreenMode = "blank";
   let rainDensityScale = 1.0;
+
+  const landmarkPresets: [number, number, number, string, number][] = [
+    [0, 4.1, 7.6, "#ffad7a", 24],      // Naaz Cinema warm marquee
+    [22, 3.6, 32.8, "#d4f0f4", 26],    // Pharmacy cool fluorescent tubes (keeps sleepers crystal clear!)
+    [50, 3.8, -30.5, "#ffe2b0", 24],   // Raghu Motors
+    [152, 4.0, 23.5, "#ffd699", 24],   // Old Studio
+    [92, 4.5, -56, "#ffc77d", 24],     // Sadar Bazaar
+    [61, 4.4, -67, "#c4e4ea", 22]      // River Ghat pump house
+  ];
+  const tmpColor = new THREE.Color();
 
   return {
     root,
@@ -556,15 +577,30 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
       });
     },
     updateRain(dt, intensity, center) {
+      // Smoothly move the single roaming landmark light to the nearest hero district
+      let best = landmarkPresets[0];
+      let bestD2 = Infinity;
+      for (const lp of landmarkPresets) {
+        const dx = lp[0] - center.x;
+        const dz = lp[2] - center.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2) { bestD2 = d2; best = lp; }
+      }
+      landmarkLight.position.lerp(new THREE.Vector3(best[0], best[1], best[2]), 0.12);
+      tmpColor.set(best[3]);
+      landmarkLight.color.lerp(tmpColor, 0.12);
+      landmarkLight.intensity += (best[4] - landmarkLight.intensity) * 0.12;
+
       const effective = intensity * rainDensityScale;
       rainLines.visible = effective > 0.04;
       if (!rainLines.visible) return;
-      rainMat.opacity = Math.min(0.32, effective * 0.34);
+      rainMat.opacity = Math.min(0.24, effective * 0.26);
       rainLines.position.set(center.x, 0, center.z);
       const posAttr = rainGeo.getAttribute("position") as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
       const fall = (11 + effective * 6) * dt;
       const activeCount = Math.floor(rainCount * Math.min(1, effective));
+      rainGeo.setDrawRange(0, activeCount * 2);
       for (let i = 0; i < activeCount; i++) {
         let y1 = arr[i * 6 + 1] - fall;
         if (y1 < 0) y1 += 14;

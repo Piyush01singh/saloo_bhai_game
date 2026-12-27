@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { ActorState } from "../contracts";
+import { createFaceTexture, createFabricTexture, createHairTexture, createQuiltTexture } from "./humanTextures";
 
 export interface HumanRig {
   root: THREE.Group;
@@ -8,8 +9,12 @@ export interface HumanRig {
   torso: THREE.Mesh;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftForearm: THREE.Group;
+  rightForearm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftShin: THREE.Group;
+  rightShin: THREE.Group;
   quilt?: THREE.Mesh;
   leftEye?: THREE.Mesh;
   rightEye?: THREE.Mesh;
@@ -17,10 +22,79 @@ export interface HumanRig {
   pose: ActorState["pose"];
 }
 
+// Shared reusable lightweight geometries to keep draw-call/memory overhead low
+const shadowCircleGeo = new THREE.CircleGeometry(0.45, 16);
+shadowCircleGeo.rotateX(-Math.PI / 2);
+const sharedShadowMat = new THREE.MeshBasicMaterial({
+  color: 0x05070a,
+  transparent: true,
+  opacity: 0.42,
+  depthWrite: false
+});
+const chappalMat = new THREE.MeshStandardMaterial({ color: "#33251c", roughness: 0.85 });
+const chappalGeo = new THREE.BoxGeometry(0.095, 0.025, 0.22);
+
+function makeSculptedHeadGeo(r: number, isChild: boolean): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(r, 18, 16);
+  const pos = geo.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const yn = y / r; // -1 chin .. +1 crown
+    const zn = z / r;
+    // Elongate head subtly like a natural human skull; soften child cheeks
+    y *= isChild ? 1.07 : 1.15;
+    x *= isChild ? 0.94 : 0.87;
+    z *= 0.96;
+    // Taper jaw below cheekbones
+    if (yn < -0.15) {
+      const t = Math.min(1, (-yn - 0.15) / 0.85);
+      x *= 1 - t * (isChild ? 0.16 : 0.24);
+      if (zn > 0.15) z += t * r * 0.06; // subtle chin projection
+    }
+    // Slight occipital cranium fullness at back of skull
+    if (zn < -0.2 && yn > -0.1) {
+      z *= 1.07;
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeSculptedTorsoGeo(w: number, h: number, d: number, gender: ActorState["gender"], build: ActorState["build"]): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(w * 0.46, w * 0.37, h, 14, 6);
+  const pos = geo.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    const y = pos.getY(i);
+    let z = pos.getZ(i);
+    const yn = (y + h / 2) / h; // 0 hip .. 1 shoulder
+    const shoulderCurve = yn > 0.78 ? 1 - ((yn - 0.78) / 0.22) * 0.22 : 1;
+    const chestBoost = yn > 0.52 && yn < 0.8 ? 1.06 + (gender === "woman" && build !== "child" ? 0.07 : 0) : 1;
+    const waistPinch = yn > 0.2 && yn < 0.48 ? (gender === "woman" ? 0.84 : 0.92) : 1;
+    const hipCurve = yn < 0.25 ? (gender === "woman" ? 1.12 : 1.0) : 1;
+    const rx = shoulderCurve * waistPinch * hipCurve;
+    const rz = (d / (w * 0.86)) * chestBoost * (yn > 0.82 ? 0.82 : 1.0);
+    x *= rx;
+    z *= rz;
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeTaperedLimbGeo(rTop: number, rBot: number, len: number): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(rTop, rBot, len, 10, 2);
+  geo.translate(0, -len / 2, 0);
+  return geo;
+}
+
 /**
- * Builds varied, age-appropriate, grounded procedural human rigs.
- * Sleeping people rest on woven mats with folded towels/pillows, footwear set aside,
- * separate silhouettes, soft contact shadows, and synchronized ribcage + quilt breathing.
+ * Builds anatomically proportioned, richly textured, articulated PBR 3D human rigs.
+ * Uses local procedural CanvasTextures for faces, eyes, lips, hair strands, stubble,
+ * checked cotton shirts, saris, salwar kameez, knitted children's sweaters, woven mats & razai quilts.
  */
 export function buildHumanRig(actor: ActorState): HumanRig {
   const root = new THREE.Group();
@@ -29,243 +103,360 @@ export function buildHumanRig(actor: ActorState): HumanRig {
   const scale = actor.height / 1.72;
   const isChild = actor.ageGroup === "child";
   const widthScale =
-    actor.build === "broad" ? 1.16 : actor.build === "slim" ? 0.9 : actor.build === "child" ? 0.85 : 1.0;
+    actor.build === "broad" ? 1.14 : actor.build === "slim" ? 0.91 : actor.build === "child" ? 0.86 : 1.0;
 
   const skinMat = new THREE.MeshStandardMaterial({
     color: actor.skinTone,
-    roughness: 0.58,
-    metalness: 0.04
+    roughness: 0.56,
+    metalness: 0.02
+  });
+  const faceMat = new THREE.MeshStandardMaterial({
+    map: createFaceTexture(actor),
+    roughness: 0.54,
+    metalness: 0.02
   });
   const garmentMat = new THREE.MeshStandardMaterial({
-    color: actor.garmentColor,
-    roughness: 0.88,
+    map: createFabricTexture(actor),
+    roughness: 0.86,
     metalness: 0.0
   });
   const secondaryMat = new THREE.MeshStandardMaterial({
     color: actor.garmentSecondary,
-    roughness: 0.9,
+    roughness: 0.88,
     metalness: 0.0
   });
+  const hairBase = actor.ageGroup === "older" ? "#504b47" : "#181310";
   const hairMat = new THREE.MeshStandardMaterial({
-    color: actor.ageGroup === "older" ? "#5d5a57" : "#1c1714",
-    roughness: 0.78
+    map: createHairTexture(hairBase),
+    roughness: 0.72,
+    metalness: 0.04
   });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: "#211914", roughness: 0.72 });
 
   // Soft grounded contact shadow underneath figure/bedding
-  const shadowGeo = new THREE.CircleGeometry(actor.pose === "sleep" ? 0.95 : 0.42 * scale, 18);
-  const shadowMat = new THREE.MeshBasicMaterial({
-    color: 0x05070a,
-    transparent: true,
-    opacity: actor.pose === "sleep" ? 0.46 : 0.35,
-    depthWrite: false
-  });
-  const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-  shadowMesh.rotation.x = -Math.PI / 2;
-  shadowMesh.position.y = 0.015;
+  const shadowMesh = new THREE.Mesh(shadowCircleGeo, sharedShadowMat);
+  shadowMesh.position.y = 0.014;
   if (actor.pose === "sleep") {
-    shadowMesh.scale.set(1.25, 0.72, 1);
+    shadowMesh.scale.set(isChild ? 1.55 : 2.55, 1, isChild ? 1.0 : 1.35);
+  } else {
+    shadowMesh.scale.setScalar(0.92 * scale);
   }
   root.add(shadowMesh);
 
   const body = new THREE.Group();
   root.add(body);
 
-  // Proportionally accurate skull-to-body ratio for children vs adults
-  const headRadius = (isChild ? 0.125 : 0.112) * (isChild ? scale * 1.18 : scale);
-  const torsoH = 0.52 * scale;
-  const torsoW = 0.34 * scale * widthScale;
-  const torsoD = 0.21 * scale * (actor.gender === "woman" ? 0.95 : 1.0);
-  const legLen = 0.78 * scale;
-  const armLen = 0.56 * scale;
+  // Anatomical proportions (children have naturally larger head-to-body ratio)
+  const headR = (isChild ? 0.12 : 0.106) * (isChild ? scale * 1.15 : scale);
+  const hipY = 0.84 * scale;
+  const torsoH = 0.56 * scale;
+  const torsoW = 0.37 * scale * widthScale;
+  const torsoD = 0.21 * scale * (actor.gender === "woman" ? 0.94 : 1.0);
+  const upperArmLen = 0.29 * scale;
+  const forearmLen = 0.26 * scale;
+  const thighLen = 0.43 * scale;
+  const shinLen = 0.40 * scale;
 
-  // Torso
-  const torsoGeo = new THREE.CapsuleGeometry(torsoW * 0.46, torsoH * 0.58, 6, 12);
-  torsoGeo.scale(1.0, 1.0, torsoD / (torsoW * 0.92));
-  const torso = new THREE.Mesh(torsoGeo, garmentMat);
-  torso.position.y = legLen + torsoH * 0.5;
-  torso.castShadow = true;
+  // Pelvis / hip block seamlessly connecting torso and thighs
+  const pelvis = new THREE.Mesh(
+    new THREE.SphereGeometry(torsoW * 0.41, 12, 8),
+    actor.garmentType === "sari" || actor.garmentType === "salwar_kameez" ? garmentMat : secondaryMat
+  );
+  pelvis.scale.set(1.04, 0.62, 0.74);
+  pelvis.position.set(0, hipY, 0);
+  body.add(pelvis);
+
+  // Sculpted Torso
+  const torso = new THREE.Mesh(makeSculptedTorsoGeo(torsoW, torsoH, torsoD, actor.gender, actor.build), garmentMat);
+  torso.position.y = hipY + torsoH * 0.48;
+  torso.castShadow = actor.role === "lead";
   torso.receiveShadow = true;
   body.add(torso);
 
-  // Sari / dupatta / sweater accent sash for instant silhouette reading
+  // Shirt collar / kurti neckline detail
+  const collar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.082 * scale, 0.017 * scale, 6, 12),
+    garmentMat
+  );
+  collar.rotation.x = Math.PI / 2 - 0.14;
+  collar.position.set(0, hipY + torsoH - 0.01 * scale, 0.01 * scale);
+  body.add(collar);
+
+  // Sari drape / kurta hem / dupatta shawl for authentic Indian silhouette
   if (actor.garmentType === "sari" || actor.garmentType === "salwar_kameez") {
-    const sash = new THREE.Mesh(
-      new THREE.BoxGeometry(torsoW * 0.95, torsoH * 0.65, torsoD * 0.92),
+    const skirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(torsoW * 0.42, torsoW * 0.56, thighLen * 0.95, 12, 1),
+      actor.garmentType === "sari" ? garmentMat : secondaryMat
+    );
+    skirt.position.set(0, hipY - thighLen * 0.36, 0);
+    body.add(skirt);
+
+    const pallu = new THREE.Mesh(
+      new THREE.BoxGeometry(torsoW * 0.22, torsoH * 0.92, torsoD * 0.98),
       secondaryMat
     );
-    sash.position.set(0.02, legLen + torsoH * 0.44, 0.01);
-    sash.rotation.z = actor.garmentType === "sari" ? 0.35 : -0.05;
-    body.add(sash);
+    pallu.position.set(actor.garmentType === "sari" ? -0.05 * scale : 0.04 * scale, hipY + torsoH * 0.5, 0);
+    pallu.rotation.z = actor.garmentType === "sari" ? 0.52 : -0.38;
+    body.add(pallu);
+  } else if (actor.id === "lead.kabir") {
+    // Subtle curved crew-neck t-shirt peeking beneath open dark overshirt
+    const innerShirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(torsoW * 0.39, torsoW * 0.37, torsoH * 0.72, 10, 1, true, -Math.PI * 0.14, Math.PI * 0.28),
+      new THREE.MeshStandardMaterial({ color: "#bfc6ca", roughness: 0.92 })
+    );
+    innerShirt.rotation.y = Math.PI * 0.5;
+    innerShirt.position.set(0, hipY + torsoH * 0.5, 0.022 * scale);
+    body.add(innerShirt);
   }
 
-  // Head
+  // Neck + Sculpted UV-painted Head
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.056 * scale, 0.072 * scale, 0.14 * scale, 10), skinMat);
+  neck.position.set(0, hipY + torsoH + 0.04 * scale, 0.01 * scale);
+  body.add(neck);
+
   const head = new THREE.Group();
-  head.position.set(0, legLen + torsoH + headRadius * 0.85, 0);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(headRadius, 14, 12), skinMat);
-  skull.scale.set(0.92, 1.05, 0.96);
-  skull.castShadow = true;
+  head.position.set(0, hipY + torsoH + headR * 1.18, 0.012 * scale);
+
+  const skull = new THREE.Mesh(makeSculptedHeadGeo(headR, isChild), faceMat);
+  // SphereGeometry places u=0.5 along -X by default; rotate -PI/2 so painted face looks straight along +Z!
+  skull.rotation.y = -Math.PI / 2;
+  skull.castShadow = actor.role === "lead";
   head.add(skull);
 
-  // Hair cap
-  const hair = new THREE.Mesh(
-    new THREE.SphereGeometry(headRadius * 1.04, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    hairMat
-  );
-  hair.position.set(0, headRadius * 0.08, -headRadius * 0.08);
-  hair.rotation.x = -0.35;
-  head.add(hair);
+  // Subtle sculpted nose bridge & ears for real 3D silhouette from side/chase camera
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(headR * 0.14, headR * 0.34, 6), skinMat);
+  nose.rotation.x = Math.PI * 0.42;
+  nose.position.set(0, -headR * 0.06, headR * 0.98);
+  head.add(nose);
 
-  if (actor.gender === "woman" && !isChild) {
-    const bun = new THREE.Mesh(new THREE.SphereGeometry(headRadius * 0.42, 8, 8), hairMat);
-    bun.position.set(0, -headRadius * 0.15, -headRadius * 0.92);
-    head.add(bun);
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(headR * 0.16, 6, 6), skinMat);
+    ear.scale.set(0.45, 1.0, 0.72);
+    ear.position.set(side * headR * 0.88, -headR * 0.05, -headR * 0.05);
+    head.add(ear);
   }
 
-  // Eyes (closed lids for sleepers, expressive sclera+iris for awake leads)
+  // Layered natural hair cap tilted back cleanly off the forehead so painted eyes & brows are clearly visible!
+  const hairCap = new THREE.Mesh(
+    new THREE.SphereGeometry(headR * 1.045, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+    hairMat
+  );
+  hairCap.scale.set(0.92, 1.14, 1.04);
+  hairCap.position.set(0, headR * 0.06, -headR * 0.14);
+  hairCap.rotation.x = -0.62;
+  head.add(hairCap);
+
+  // Subtle side hair / temples blending into ears
+  for (const side of [-1, 1]) {
+    const temple = new THREE.Mesh(new THREE.SphereGeometry(headR * 0.34, 8, 6), hairMat);
+    temple.scale.set(0.45, 1.25, 0.95);
+    temple.position.set(side * headR * 0.78, headR * 0.14, -headR * 0.24);
+    head.add(temple);
+  }
+
+  if (actor.gender === "woman" && !isChild) {
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(headR * 0.44, 10, 8), hairMat);
+    bun.position.set(0, -headR * 0.14, -headR * 0.92);
+    head.add(bun);
+    if (actor.id === "lead.meera") {
+      const braid = new THREE.Mesh(new THREE.CylinderGeometry(headR * 0.24, headR * 0.13, headR * 1.65, 8), hairMat);
+      braid.position.set(headR * 0.15, -headR * 0.85, -headR * 0.76);
+      braid.rotation.z = -0.14;
+      head.add(braid);
+    }
+  } else if (actor.gender === "girl") {
+    for (const side of [-1, 1]) {
+      const tail = new THREE.Mesh(new THREE.SphereGeometry(headR * 0.28, 8, 6), hairMat);
+      tail.position.set(side * headR * 0.82, -headR * 0.12, -headR * 0.45);
+      head.add(tail);
+    }
+  }
+
+  // Lit skin-matched eyelid overlays (hidden when eyes open — never glow white!)
   let leftEye: THREE.Mesh | undefined;
   let rightEye: THREE.Mesh | undefined;
-  const eyeColor = actor.pose === "sleep" ? "#4d3528" : "#12100e";
-  const eyeMat = new THREE.MeshBasicMaterial({ color: eyeColor });
-  const eyeGeo = actor.pose === "sleep"
-    ? new THREE.BoxGeometry(headRadius * 0.24, headRadius * 0.04, headRadius * 0.05)
-    : new THREE.SphereGeometry(headRadius * 0.11, 6, 6);
-  leftEye = new THREE.Mesh(eyeGeo, eyeMat);
-  rightEye = new THREE.Mesh(eyeGeo, eyeMat);
-  leftEye.position.set(headRadius * 0.34, headRadius * 0.08, headRadius * 0.88);
-  rightEye.position.set(-headRadius * 0.34, headRadius * 0.08, headRadius * 0.88);
-  head.add(leftEye, rightEye);
+  if (actor.role === "lead") {
+    const lidMat = new THREE.MeshStandardMaterial({ color: actor.skinTone, roughness: 0.58, metalness: 0.02 });
+    const lidGeo = new THREE.SphereGeometry(headR * 0.13, 8, 6);
+    lidGeo.scale(1.1, 0.6, 0.45);
+    leftEye = new THREE.Mesh(lidGeo, lidMat);
+    rightEye = new THREE.Mesh(lidGeo, lidMat);
+    leftEye.position.set(headR * 0.30, headR * 0.04, headR * 0.89);
+    rightEye.position.set(-headR * 0.30, headR * 0.04, headR * 0.89);
+    leftEye.visible = false;
+    rightEye.visible = false;
+    head.add(leftEye, rightEye);
+  }
 
   body.add(head);
 
-  // Limbs with shoulder/hip pivots
+  // Articulated Multi-Joint Arms (Shoulder -> Upper Arm -> Elbow -> Forearm -> Sculpted Hand)
   const createArm = (side: 1 | -1) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * (torsoW * 0.58), legLen + torsoH * 0.84, 0);
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.046 * scale, armLen * 0.72, 4, 8), garmentMat);
-    upper.position.y = -armLen * 0.4;
-    upper.castShadow = true;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.048 * scale, 8, 6), skinMat);
-    hand.position.y = -armLen * 0.86;
-    pivot.add(upper, hand);
-    return pivot;
-  };
-  const leftArm = createArm(1);
-  const rightArm = createArm(-1);
-  body.add(leftArm, rightArm);
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * (torsoW * 0.51), hipY + torsoH - 0.07 * scale, 0);
 
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.064 * scale * widthScale, 10, 8), garmentMat);
+    shoulder.add(cap);
+
+    const upperArm = new THREE.Mesh(
+      makeTaperedLimbGeo(0.056 * scale * widthScale, 0.047 * scale * widthScale, upperArmLen),
+      garmentMat
+    );
+    upperArm.castShadow = actor.role === "lead";
+    shoulder.add(upperArm);
+
+    const forearm = new THREE.Group();
+    forearm.position.set(0, -upperArmLen, 0);
+    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.044 * scale * widthScale, 8, 6), actor.role === "lead" ? garmentMat : skinMat);
+    const lowerArm = new THREE.Mesh(
+      makeTaperedLimbGeo(0.045 * scale * widthScale, 0.036 * scale * widthScale, forearmLen),
+      actor.id === "lead.raghu" || actor.pose === "sleep" ? skinMat : garmentMat
+    );
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.042 * scale, 10, 8), skinMat);
+    palm.scale.set(0.68, 1.32, 0.92);
+    palm.position.set(0, -forearmLen - 0.036 * scale, 0.008 * scale);
+    forearm.add(elbowJoint, lowerArm, palm);
+    shoulder.add(forearm);
+    return { shoulder, forearm };
+  };
+
+  const lArm = createArm(1);
+  const rArm = createArm(-1);
+  body.add(lArm.shoulder, rArm.shoulder);
+
+  // Articulated Multi-Joint Legs (Hip -> Thigh -> Knee -> Shin -> Contoured Shoe/Foot)
   const createLeg = (side: 1 | -1) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * (torsoW * 0.27), legLen, 0);
-    const legMesh = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.062 * scale * widthScale, legLen * 0.78, 4, 8),
+    const hip = new THREE.Group();
+    hip.position.set(side * (torsoW * 0.23), hipY, 0);
+
+    const thigh = new THREE.Mesh(
+      makeTaperedLimbGeo(0.084 * scale * widthScale, 0.064 * scale * widthScale, thighLen),
       secondaryMat
     );
-    legMesh.position.y = -legLen * 0.46;
-    legMesh.castShadow = true;
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.095 * scale, 0.07 * scale, 0.21 * scale), hairMat);
-    foot.position.set(0, -legLen * 0.94, 0.05 * scale);
-    pivot.add(legMesh, foot);
-    return pivot;
-  };
-  const leftLeg = createLeg(1);
-  const rightLeg = createLeg(-1);
-  body.add(leftLeg, rightLeg);
+    thigh.castShadow = actor.role === "lead";
+    hip.add(thigh);
 
-  // Stage distinct sleeping poses on woven mats & quilts (with pillow/towel + sandals set aside)
+    const shin = new THREE.Group();
+    shin.position.set(0, -thighLen, 0);
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.058 * scale * widthScale, 8, 6), secondaryMat);
+    const calf = new THREE.Mesh(
+      makeTaperedLimbGeo(0.062 * scale * widthScale, 0.044 * scale * widthScale, shinLen),
+      secondaryMat
+    );
+    const footMat = actor.pose === "sleep" ? skinMat : shoeMat;
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.092 * scale, 0.065 * scale, 0.22 * scale), footMat);
+    foot.position.set(0, -shinLen + 0.012 * scale, 0.058 * scale);
+    shin.add(knee, calf, foot);
+    hip.add(shin);
+    return { hip, shin };
+  };
+
+  const lLeg = createLeg(1);
+  const rLeg = createLeg(-1);
+  body.add(lLeg.hip, rLeg.hip);
+
+  // Stage distinct sleeping poses on woven chatai mats & patterned razai quilts
   let quilt: THREE.Mesh | undefined;
   if (actor.pose === "sleep") {
-    const matMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(isChild ? 1.15 : 1.95, 0.035, isChild ? 0.68 : 0.96),
-      new THREE.MeshStandardMaterial({
-        color: actor.sleepPose === "side_towel" ? "#8c704e" : actor.sleepPose === "curl_pillow" ? "#6c7b6e" : "#7e6858",
-        roughness: 0.95
-      })
+    const matTex = createQuiltTexture(
+      actor.sleepPose === "side_towel" ? "#8c6e4b" : actor.sleepPose === "curl_pillow" ? "#5d7266" : "#776252",
+      "#d9c39a"
     );
-    matMesh.position.set(0, 0.02, 0);
+    const matMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(isChild ? 1.18 : 1.98, 0.032, isChild ? 0.72 : 1.02),
+      new THREE.MeshStandardMaterial({ map: matTex, roughness: 0.94 })
+    );
+    matMesh.position.set(0, 0.016, 0);
     matMesh.receiveShadow = true;
     root.add(matMesh);
 
-    // Folded towel / pillow under supported head
+    // Folded towel / pillow supporting the head
     const pillow = new THREE.Mesh(
-      new THREE.BoxGeometry(isChild ? 0.28 : 0.36, 0.09, isChild ? 0.36 : 0.48),
+      new THREE.BoxGeometry(isChild ? 0.28 : 0.36, 0.095, isChild ? 0.36 : 0.48),
       new THREE.MeshStandardMaterial({
-        color: actor.sleepPose === "side_towel" ? "#d9cfb8" : "#d8d1ca",
-        roughness: 0.92
+        color: actor.sleepPose === "side_towel" ? "#dfd4be" : "#d8d1ca",
+        roughness: 0.9
       })
     );
-    pillow.position.set(isChild ? -0.38 : -0.7, 0.08, 0);
+    pillow.position.set(0.72 * scale, 0.088, 0);
     root.add(pillow);
 
-    // Footwear neatly set aside next to mat
+    // Sandals neatly placed aside
     if (!isChild) {
-      const chappalMat = new THREE.MeshStandardMaterial({ color: "#3b2c22", roughness: 0.85 });
-      const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.22), chappalMat);
-      const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.22), chappalMat);
-      s1.position.set(0.85, 0.02, 0.38);
-      s2.position.set(0.98, 0.02, 0.34);
+      const s1 = new THREE.Mesh(chappalGeo, chappalMat);
+      const s2 = new THREE.Mesh(chappalGeo, chappalMat);
+      s1.position.set(0.84, 0.018, 0.39);
+      s2.position.set(0.98, 0.018, 0.33);
       root.add(s1, s2);
     }
 
-    // Recline figure horizontally on the mat
     body.rotation.z = -Math.PI / 2;
-    body.position.set(-0.78 * scale, 0.2, 0);
+    body.position.set(-0.74 * scale, isChild ? 0.19 : 0.22, 0);
 
     switch (actor.sleepPose) {
       case "side_towel":
-        body.rotation.x = 0.95; // sleeping on side, cheek on folded towel
-        leftArm.rotation.x = -0.7;
-        rightArm.rotation.x = -1.1;
-        leftLeg.rotation.x = 0.3;
-        rightLeg.rotation.x = 0.15;
+        body.rotation.x = -0.35;
+        lArm.shoulder.rotation.x = -0.65; lArm.forearm.rotation.x = -0.9;
+        rArm.shoulder.rotation.x = -1.0; rArm.forearm.rotation.x = -0.7;
+        lLeg.hip.rotation.x = 0.28; lLeg.shin.rotation.x = 0.45;
+        rLeg.hip.rotation.x = 0.12; rLeg.shin.rotation.x = 0.25;
         break;
       case "curl_pillow":
-        body.rotation.x = -0.85;
-        leftArm.rotation.x = -1.25;
-        rightArm.rotation.x = -1.0;
-        leftLeg.rotation.x = -0.65;
-        rightLeg.rotation.x = -0.52;
+        body.rotation.x = -0.45;
+        lArm.shoulder.rotation.x = -1.15; lArm.forearm.rotation.x = -1.0;
+        rArm.shoulder.rotation.x = -0.95; rArm.forearm.rotation.x = -0.9;
+        lLeg.hip.rotation.x = -0.65; lLeg.shin.rotation.x = 0.88;
+        rLeg.hip.rotation.x = -0.52; rLeg.shin.rotation.x = 0.72;
         break;
       case "tuck_both_knees":
-        body.rotation.x = 0.75;
-        leftLeg.rotation.x = -1.05;
-        rightLeg.rotation.x = -0.95;
-        leftArm.rotation.x = -0.9;
+        body.rotation.x = -0.25;
+        lLeg.hip.rotation.x = -0.95; lLeg.shin.rotation.x = 1.25;
+        rLeg.hip.rotation.x = -0.88; rLeg.shin.rotation.x = 1.15;
+        lArm.shoulder.rotation.x = -0.85; lArm.forearm.rotation.x = -0.85;
         break;
       case "one_knee_bent":
-        body.rotation.x = 0.15;
-        leftLeg.rotation.x = -0.65;
-        rightLeg.rotation.x = 0.05;
-        leftArm.rotation.z = 0.22;
+        body.rotation.x = -1.18;
+        lLeg.hip.rotation.x = -0.65; lLeg.shin.rotation.x = 1.05;
+        rLeg.hip.rotation.x = 0.04; rLeg.shin.rotation.x = 0.1;
+        lArm.shoulder.rotation.z = 0.2;
         break;
       case "nestle_caregiver":
         body.rotation.x = -0.6;
-        leftLeg.rotation.x = -0.75;
-        rightLeg.rotation.x = -0.6;
+        lLeg.hip.rotation.x = -0.72; lLeg.shin.rotation.x = 0.9;
+        rLeg.hip.rotation.x = -0.58; rLeg.shin.rotation.x = 0.8;
         break;
       default:
-        // back_relaxed
-        body.rotation.x = 0;
-        leftArm.rotation.z = 0.28;
-        rightArm.rotation.z = -0.28;
+        body.rotation.x = -Math.PI / 2;
+        lArm.shoulder.rotation.z = 0.25;
+        rArm.shoulder.rotation.z = -0.25;
         break;
     }
 
-    // Shared cotton quilt rising gently with breath
-    const quiltColor = isChild ? "#6d8b80" : actor.sleepPose === "one_knee_bent" ? "#7a535d" : "#516b7d";
+    // Soft sculpted cotton razai quilt with folds
+    const qBase = isChild ? "#5f8276" : actor.sleepPose === "one_knee_bent" ? "#7b4e5a" : "#445f75";
+    const clothGeo = new THREE.SphereGeometry(1, 20, 10);
+    const verts = clothGeo.getAttribute("position");
+    for (let i = 0; i < verts.count; i++) {
+      const x = verts.getX(i);
+      const z = verts.getZ(i);
+      const fold = 0.016 * Math.sin(18 * x + 2.5 * z) + 0.01 * Math.cos(14 * z);
+      const kneeBump = isChild || actor.sleepPose === "one_knee_bent" ? 0.08 * Math.exp(-12 * x * x) : 0;
+      verts.setXYZ(i, x * 0.64 * scale, Math.max(-0.11, verts.getY(i) * 0.18 + fold + kneeBump), z * 0.42 * scale);
+    }
+    clothGeo.computeVertexNormals();
     quilt = new THREE.Mesh(
-      new THREE.BoxGeometry(isChild ? 0.62 : 1.05, 0.18, isChild ? 0.44 : 0.62),
-      new THREE.MeshStandardMaterial({ color: quiltColor, roughness: 0.94 })
+      clothGeo,
+      new THREE.MeshStandardMaterial({ map: createQuiltTexture(qBase, "#e0d0b0"), roughness: 0.94 })
     );
-    quilt.position.set(isChild ? 0.14 : 0.24, 0.16, 0);
-    quilt.castShadow = true;
+    quilt.position.set(-0.22 * scale, 0.18, 0.03);
     quilt.receiveShadow = true;
     root.add(quilt);
   } else if (actor.pose === "sit") {
-    leftLeg.rotation.x = -Math.PI / 2.2;
-    rightLeg.rotation.x = -Math.PI / 2.2;
-    leftArm.rotation.x = -0.55;
-    rightArm.rotation.x = -0.55;
-    body.position.y = -0.38 * scale;
+    lLeg.hip.rotation.x = -1.42;
+    rLeg.hip.rotation.x = -1.42;
+    lLeg.shin.rotation.x = 1.32;
+    rLeg.shin.rotation.x = 1.32;
+    body.position.y = -0.44 * scale;
   }
 
   return {
@@ -273,10 +464,14 @@ export function buildHumanRig(actor: ActorState): HumanRig {
     body,
     head,
     torso,
-    leftArm,
-    rightArm,
-    leftLeg,
-    rightLeg,
+    leftArm: lArm.shoulder,
+    rightArm: rArm.shoulder,
+    leftForearm: lArm.forearm,
+    rightForearm: rArm.forearm,
+    leftLeg: lLeg.hip,
+    rightLeg: rLeg.hip,
+    leftShin: lLeg.shin,
+    rightShin: rLeg.shin,
     quilt,
     leftEye,
     rightEye,
@@ -292,11 +487,10 @@ export function updateHumanRig(rig: HumanRig, actor: ActorState, timeSec: number
   const breath = Math.sin(actor.breathPhase) * 0.5 + 0.5;
 
   if (actor.pose === "sleep") {
-    // Synchronized ribcage & quilt rise
-    rig.torso.scale.z = 1 + breath * 0.08;
+    rig.torso.scale.z = 1 + breath * 0.06;
     if (rig.quilt) {
-      rig.quilt.scale.y = 1 + breath * 0.14;
-      rig.quilt.position.y = 0.16 + breath * 0.015;
+      rig.quilt.scale.y = 1 + breath * 0.12;
+      rig.quilt.position.y = 0.18 + breath * 0.013;
     }
     return;
   }
@@ -308,37 +502,66 @@ export function updateHumanRig(rig: HumanRig, actor: ActorState, timeSec: number
   }
 
   rig.body.rotation.z = 0;
-  rig.torso.scale.z = 1 + breath * 0.03;
+  rig.torso.scale.z = 1 + breath * 0.025;
 
-  // Eye gaze & subtle blink
+  // Natural head gaze, subtle breathing bob, blink/wink eyelids
   rig.head.rotation.y = actor.gazeYaw;
   rig.head.rotation.x = actor.gazePitch;
   if (rig.leftEye && rig.rightEye) {
-    const blinking = Math.sin(timeSec * 0.9 + actor.breathPhase) > 0.992;
-    rig.rightEye.scale.y = actor.expression === "wink" || blinking ? 0.15 : 1;
-    rig.leftEye.scale.y = blinking ? 0.15 : 1;
+    const blinking = Math.sin(timeSec * 0.85 + actor.breathPhase) > 0.992;
+    rig.rightEye.visible = actor.expression === "wink" || blinking;
+    rig.leftEye.visible = blinking;
   }
 
   if (actor.pose === "sit") {
-    rig.body.position.y = -0.44;
-    rig.leftLeg.rotation.x = -1.45;
-    rig.rightLeg.rotation.x = -1.45;
-    rig.leftArm.rotation.x = -0.65;
-    rig.rightArm.rotation.x = -0.65;
+    rig.body.position.y = -0.46;
+    rig.leftLeg.rotation.x = -1.42;
+    rig.rightLeg.rotation.x = -1.42;
+    rig.leftShin.rotation.x = 1.32;
+    rig.rightShin.rotation.x = 1.32;
+    if (actor.seat === "driver") {
+      // Hands forward gripping the steering wheel rim cleanly
+      rig.leftArm.rotation.x = -0.68;
+      rig.rightArm.rotation.x = -0.68;
+      rig.leftArm.rotation.z = -0.18;
+      rig.rightArm.rotation.z = 0.18;
+      rig.leftForearm.rotation.x = -0.58;
+      rig.rightForearm.rotation.x = -0.58;
+    } else {
+      // Relaxed passenger posture looking gently around
+      rig.leftArm.rotation.x = -0.35;
+      rig.rightArm.rotation.x = -0.35;
+      rig.leftArm.rotation.z = 0.06;
+      rig.rightArm.rotation.z = -0.06;
+      rig.leftForearm.rotation.x = -0.95;
+      rig.rightForearm.rotation.x = -0.95;
+      rig.head.rotation.y += Math.sin(timeSec * 0.9 + actor.breathPhase * 0.18) * 0.12;
+    }
   } else if (actor.pose === "walk" || actor.pose === "jog") {
-    const freq = actor.pose === "jog" ? 11 : 6.2;
-    const amp = actor.pose === "jog" ? 0.72 : 0.42;
-    const swing = Math.sin(timeSec * freq) * amp;
-    rig.body.position.y = Math.abs(Math.cos(timeSec * freq)) * 0.03;
+    const freq = actor.pose === "jog" ? 10.5 : 6.0;
+    const amp = actor.pose === "jog" ? 0.68 : 0.4;
+    const phase = timeSec * freq;
+    const swing = Math.sin(phase) * amp;
+    rig.body.position.y = Math.abs(Math.cos(phase)) * 0.032;
     rig.leftLeg.rotation.x = swing;
     rig.rightLeg.rotation.x = -swing;
-    rig.leftArm.rotation.x = -swing * 0.75;
-    rig.rightArm.rotation.x = swing * 0.75;
+    rig.leftShin.rotation.x = Math.max(0.05, Math.sin(phase - 0.8) * (amp * 0.9));
+    rig.rightShin.rotation.x = Math.max(0.05, Math.sin(phase + Math.PI - 0.8) * (amp * 0.9));
+    rig.leftArm.rotation.x = -swing * 0.72;
+    rig.rightArm.rotation.x = swing * 0.72;
+    rig.leftForearm.rotation.x = -0.25 - Math.max(0, swing * 0.45);
+    rig.rightForearm.rotation.x = -0.25 - Math.max(0, -swing * 0.45);
   } else {
     rig.body.position.y = 0;
     rig.leftLeg.rotation.x = 0;
     rig.rightLeg.rotation.x = 0;
-    rig.leftArm.rotation.x = Math.sin(timeSec * 1.4 + actor.breathPhase) * 0.04;
-    rig.rightArm.rotation.x = -Math.sin(timeSec * 1.4 + actor.breathPhase) * 0.04;
+    rig.leftShin.rotation.x = 0.04;
+    rig.rightShin.rotation.x = 0.04;
+    rig.leftArm.rotation.x = Math.sin(timeSec * 1.2 + actor.breathPhase) * 0.03;
+    rig.rightArm.rotation.x = -Math.sin(timeSec * 1.2 + actor.breathPhase) * 0.03;
+    rig.leftArm.rotation.z = 0.04;
+    rig.rightArm.rotation.z = -0.04;
+    rig.leftForearm.rotation.x = -0.14;
+    rig.rightForearm.rotation.x = -0.14;
   }
 }

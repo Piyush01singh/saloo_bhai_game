@@ -96,19 +96,19 @@ export function createPlateTexture(plateText = "NB 04 2711", chippedCorner = tru
 }
 
 export function createWetAsphaltTexture(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const size = 256;
+  const size = 512;
   const mapCanvas = document.createElement("canvas");
   mapCanvas.width = size;
   mapCanvas.height = size;
   const mctx = mapCanvas.getContext("2d")!;
-  mctx.fillStyle = "#1d2229";
+  mctx.fillStyle = "#262b33";
   mctx.fillRect(0, 0, size, size);
 
   const roughCanvas = document.createElement("canvas");
   roughCanvas.width = size;
   roughCanvas.height = size;
   const rctx = roughCanvas.getContext("2d")!;
-  rctx.fillStyle = "#808080";
+  rctx.fillStyle = "#7a7a7a";
   rctx.fillRect(0, 0, size, size);
 
   let seed = 42;
@@ -117,23 +117,41 @@ export function createWetAsphaltTexture(): { map: THREE.CanvasTexture; roughness
     return seed / 4294967296;
   };
 
-  for (let i = 0; i < 4000; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const v = 22 + Math.floor(rand() * 24);
-    mctx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
-    mctx.fillRect(x, y, 2, 2);
+  // Subtle dark longitudinal tire tracks
+  for (const tx of [size * 0.25, size * 0.36, size * 0.64, size * 0.75]) {
+    const grad = mctx.createLinearGradient(tx - 24, 0, tx + 24, 0);
+    grad.addColorStop(0, "rgba(12,15,20,0)");
+    grad.addColorStop(0.5, "rgba(12,15,20,0.34)");
+    grad.addColorStop(1, "rgba(12,15,20,0)");
+    mctx.fillStyle = grad;
+    mctx.fillRect(tx - 24, 0, 48, size);
+
+    const rgrad = rctx.createLinearGradient(tx - 22, 0, tx + 22, 0);
+    rgrad.addColorStop(0, "rgba(45,45,45,0)");
+    rgrad.addColorStop(0.5, "rgba(38,38,38,0.65)");
+    rgrad.addColorStop(1, "rgba(45,45,45,0)");
+    rctx.fillStyle = rgrad;
+    rctx.fillRect(tx - 22, 0, 44, size);
   }
 
-  // Glossy wet rain patches / puddle tracks
-  for (let i = 0; i < 24; i++) {
+  // Fine stone aggregate micro-grain (no chunky pixel squares!)
+  for (let i = 0; i < 18000; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rx = 18 + rand() * 38;
-    const ry = 10 + rand() * 28;
-    const grad = rctx.createRadialGradient(x, y, 2, x, y, Math.max(rx, ry));
-    grad.addColorStop(0, "rgba(25,25,25,0.85)");
-    grad.addColorStop(1, "rgba(128,128,128,0)");
+    const v = 32 + Math.floor(rand() * 28);
+    mctx.fillStyle = `rgba(${v},${v + 2},${v + 6},0.55)`;
+    mctx.fillRect(x, y, 1, 1);
+  }
+
+  // Subtle smooth rain damp patches
+  for (let i = 0; i < 16; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rx = 28 + rand() * 56;
+    const ry = 20 + rand() * 48;
+    const grad = rctx.createRadialGradient(x, y, 4, x, y, Math.max(rx, ry));
+    grad.addColorStop(0, "rgba(26,26,26,0.72)");
+    grad.addColorStop(1, "rgba(122,122,122,0)");
     rctx.fillStyle = grad;
     rctx.beginPath();
     rctx.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
@@ -142,12 +160,13 @@ export function createWetAsphaltTexture(): { map: THREE.CanvasTexture; roughness
 
   const map = new THREE.CanvasTexture(mapCanvas);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(1, 4);
+  map.repeat.set(2, 8);
+  map.anisotropy = 4;
   map.colorSpace = THREE.SRGBColorSpace;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
   roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(1, 4);
+  roughnessMap.repeat.set(2, 8);
 
   return { map, roughnessMap };
 }

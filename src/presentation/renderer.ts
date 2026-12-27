@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
+import type { SceneDef, QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
 import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
@@ -29,30 +29,41 @@ export class NoorabadRenderer implements RendererPort {
   private renderScale = 1.0;
   private reducedShake = false;
   private unsupported = false;
+  private shot: SceneDef["cameraPreset"] | undefined;
+  private sceneTime = 0;
+  private moonLight: THREE.DirectionalLight;
+  private lastView = "";
+  private tmpLandmark = new THREE.Vector3();
+
+  setShot(scene: SceneDef | null, elapsed: number): void {
+    this.shot = scene?.cameraPreset;
+    this.sceneTime = elapsed;
+  }
 
   constructor() {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#0c131b");
-    this.scene.fog = new THREE.FogExp2("#0f1922", 0.0115);
+    this.scene.background = new THREE.Color("#0f1c28");
+    this.scene.fog = new THREE.FogExp2("#12212e", 0.0135);
 
-    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 280);
+    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 220);
 
-    // Subtle cool moonlight + warm city bounce hemisphere (preserves dark fabric detail!)
-    const hemi = new THREE.HemisphereLight("#6d8da8", "#2d2822", 0.92);
+    // Moody rain-slick night hemisphere: cool overcast sky + warm sodium city bounce (preserves dark fabrics!)
+    const hemi = new THREE.HemisphereLight("#7fa6c7", "#5a4235", 1.15);
     this.scene.add(hemi);
 
-    const moon = new THREE.DirectionalLight("#a8c8e2", 0.65);
-    moon.position.set(-40, 62, 35);
+    const moon = new THREE.DirectionalLight("#a8c8e8", 0.95);
+    moon.position.set(-28, 42, 24);
     moon.castShadow = true;
-    moon.shadow.mapSize.set(1024, 1024);
-    moon.shadow.camera.near = 10;
-    moon.shadow.camera.far = 160;
-    const sc = 48;
+    moon.shadow.mapSize.set(512, 512);
+    moon.shadow.camera.near = 8;
+    moon.shadow.camera.far = 110;
+    const sc = 28;
     moon.shadow.camera.left = -sc;
     moon.shadow.camera.right = sc;
     moon.shadow.camera.top = sc;
     moon.shadow.camera.bottom = -sc;
-    this.scene.add(moon);
+    this.moonLight = moon;
+    this.scene.add(moon, moon.target);
 
     this.env = buildNoorabadEnvironment();
     this.scene.add(this.env.root);
@@ -71,13 +82,13 @@ export class NoorabadRenderer implements RendererPort {
         container.innerHTML = `<div class="compat-error"><h2>WebGL2 Required</h2><p>Reel Run — Aakhri Show requires a browser with WebGL2 support. Please update your browser or enable hardware acceleration.</p></div>`;
         return;
       }
-      this.renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: true, powerPreference: "default" });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * this.renderScale);
+      this.renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false, powerPreference: "high-performance" });
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * this.renderScale);
       this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = THREE.BasicShadowMap;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.18;
+      this.renderer.toneMappingExposure = 1.22;
       container.innerHTML = "";
       container.appendChild(this.renderer.domElement);
     } catch {
@@ -90,12 +101,19 @@ export class NoorabadRenderer implements RendererPort {
     this.renderScale = renderScale;
     this.reducedShake = reducedShake;
     if (this.renderer && this.container) {
-      const dprCap = tier === "high" ? 2.0 : tier === "medium" ? 1.5 : 1.0;
+      const dprCap = tier === "high" ? 1.5 : tier === "medium" ? 1.0 : 0.85;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * renderScale);
       this.renderer.shadowMap.enabled = tier !== "low";
+      this.moonLight.castShadow = tier !== "low";
+      const mapSz = tier === "high" ? 1024 : 512;
+      if (this.moonLight.shadow.mapSize.x !== mapSz) {
+        this.moonLight.shadow.mapSize.set(mapSz, mapSz);
+        this.moonLight.shadow.map?.dispose();
+        this.moonLight.shadow.map = null;
+      }
       this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
     }
-    this.env.setRainDensity(tier === "high" ? 1.0 : tier === "medium" ? 0.65 : 0.35);
+    this.env.setRainDensity(tier === "high" ? 1.0 : tier === "medium" ? 0.6 : 0.3);
   }
 
   addOrbitDelta(dx: number, dy: number): void {
@@ -122,8 +140,31 @@ export class NoorabadRenderer implements RendererPort {
 
     const timeSec = snapshot.activeTimeSec;
 
+    const t = this.sceneTime;
+    const opening = this.shot === "cinema_screen_blank";
+    const bridge = opening && t < 4.2;
+    const cut = this.shot === "film_match_cut";
+    const insert = cut && t >= 3.2 && t < 7.2;
+    const occupantView = cut || this.shot === "river_confession";
+    const film = bridge || insert || (this.shot === "b2_screening_full" && t > 4 && t < 14);
+    const filmX = 115 - t*5;
+    const view = bridge ? "bridge" : opening ? t < 7 ? "screen" : "jeep" :
+      insert ? "insert" : this.shot ?? snapshot.cameraMode;
+    if (this.lastView !== view) {
+      this.renderer.domElement.style.filter = film ? "grayscale(1) sepia(.24) contrast(1.16)" : "";
+    }
+
     // Update hero jeep
     updateJeepVisual(this.jeepVis, snapshot.jeep);
+
+    if (bridge) {
+      this.jeepVis.root.position.set(filmX,0,-86);
+      this.jeepVis.root.rotation.y = -Math.PI/2;
+    }
+    if (cut) {
+      this.jeepVis.mirror.rotation.z = .24 * Math.max(0,1 - (t%3.2)*1.6);
+      if (insert && t > 5.65) this.jeepVis.dashPanel.rotation.x = Math.min(1.3,(t-5.65)*4);
+    }
 
     // Sync actors (realistic sleepers, leads, bystanders)
     const activeActorIds = new Set<string>();
@@ -135,7 +176,26 @@ export class NoorabadRenderer implements RendererPort {
         this.humanRigs.set(actor.id, rig);
         this.scene.add(rig.root);
       }
-      updateHumanRig(rig, actor, timeSec);
+      const driver = actor.seat === "driver" || actor.id === "lead.kabir" && bridge;
+      rig.root.visible = (!bridge && !insert) || driver;
+      if (!rig.root.visible) continue;
+      const distance = Math.hypot(actor.position.x - this.camera.position.x,actor.position.z - this.camera.position.z);
+      if (distance > 55 && actor.role !== "lead") { rig.root.visible = false; continue; }
+      if (distance > 25 && actor.role !== "lead" && snapshot.tick % 4) continue;
+      updateHumanRig(rig, bridge ? { ...actor, pose:"sit", seat:"driver" } : actor, timeSec);
+      if (bridge) {
+        rig.root.position.set(filmX-.1,.72,-86.46);
+        rig.root.rotation.y = -Math.PI/2;
+      }
+      if (cut && driver && t < 6.4) {
+        const phase = t % 3.2;
+        const reach = Math.min(1,phase*3,Math.max(0,(1.3-phase)*3));
+        rig.leftArm.rotation.x -= 1.43*reach;
+        rig.leftArm.rotation.z = .86*reach;
+        rig.head.rotation.y = .27*Math.sin(phase*1.6);
+        if (phase > 1.1 && phase < 1.43 && rig.rightEye) rig.rightEye.scale.y = .09;
+        for(const beat of [2.15,2.55]) rig.rightArm.rotation.x -= .32*Math.max(0,1-Math.abs(phase-beat)*6);
+      }
     }
     for (const [id, rig] of this.humanRigs) {
       if (!activeActorIds.has(id)) {
@@ -222,16 +282,28 @@ export class NoorabadRenderer implements RendererPort {
     const shake = this.reducedShake ? 0 : Math.min(0.04, Math.abs(jeep.suspensionVel) * 0.015);
     const shakeY = shake * Math.sin(timeSec * 28);
 
-    if (snapshot.cameraMode === "occupants" && !snapshot.playerOnFoot) {
+    if (bridge) {
+      desiredPos.set(80+t*1.6,1.38,-87.6);
+      desiredTarget.set(filmX,1,-86);
+    } else if (opening && t < 7) {
+      desiredPos.set(0,1.9,2-t*.45);
+      desiredTarget.set(0,3.6,-12);
+    } else if (opening || this.shot === "naaz_lights_out" || (this.shot === "b2_screening_full" && t >= 14)) {
+      desiredPos.set(-4,1.55,21);
+      desiredTarget.set(0,3.55,5);
+    } else if (this.shot === "balcony_reveal") {
+      desiredPos.set(93,7.4,-101);
+      desiredTarget.set(90,1.6,-86);
+    } else if (occupantView || snapshot.cameraMode === "occupants" && !snapshot.playerOnFoot) {
       // Front-facing view of occupants (Kabir, Meera, mirror & dashboard seam!)
       desiredPos.set(
-        jeep.position.x + Math.sin(jeep.yaw) * 1.65,
-        1.52 + jeep.suspensionY,
-        jeep.position.z + Math.cos(jeep.yaw) * 1.65
+        jeep.position.x + Math.sin(jeep.yaw) * 1.94,
+        1.46 + jeep.suspensionY,
+        jeep.position.z + Math.cos(jeep.yaw) * 1.94
       );
       desiredTarget.set(
         jeep.position.x + Math.sin(jeep.yaw) * -0.1,
-        1.2 + jeep.suspensionY,
+        1.54 + jeep.suspensionY,
         jeep.position.z + Math.cos(jeep.yaw) * -0.1
       );
     } else if (snapshot.cameraMode === "viewfinder") {
@@ -273,10 +345,20 @@ export class NoorabadRenderer implements RendererPort {
 
     // Clamp camera above ground & smooth follow
     desiredPos.y = Math.max(0.85, desiredPos.y);
-    this.lastCamPos.lerp(desiredPos, 0.14);
+    if (this.lastView !== view || this.lastCamPos.distanceTo(desiredPos) > 18) {
+      this.lastCamPos.copy(desiredPos);
+      this.lastCamTarget.copy(desiredTarget);
+    }
+    this.lastView = view;
+    this.lastCamPos.lerp(desiredPos, 0.18);
     this.lastCamTarget.lerp(desiredTarget, 0.18);
     this.camera.position.copy(this.lastCamPos);
     this.camera.lookAt(this.lastCamTarget);
+
+    // Keep tight directional shadow frustum centered on player jeep for crisp shadows at low cost
+    this.tmpLandmark.set(jeep.position.x, 0, jeep.position.z);
+    this.moonLight.target.position.copy(this.tmpLandmark);
+    this.moonLight.position.set(jeep.position.x - 24, 38, jeep.position.z + 20);
 
     // Rain centered around camera focus
     this.env.updateRain(1 / 60, snapshot.rainIntensity, this.lastCamTarget);

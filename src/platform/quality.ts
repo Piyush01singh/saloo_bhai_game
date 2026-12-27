@@ -16,11 +16,11 @@ export class AdaptiveQualityManager {
   private tier: QualityTier;
   private renderScale = 1.0;
   private cooldownFrames = 0;
-  private readonly maxSamples = 90;
+  private readonly maxSamples = 60;
 
-  constructor(initialTier: QualityTier = "high") {
+  constructor(initialTier: QualityTier = "medium") {
     this.tier = initialTier;
-    this.renderScale = initialTier === "high" ? 1.0 : initialTier === "medium" ? 0.85 : 0.72;
+    this.renderScale = initialTier === "high" ? 1.0 : initialTier === "medium" ? 0.9 : 0.75;
   }
 
   recordFrame(dtMs: number): QualityState | null {
@@ -33,23 +33,23 @@ export class AdaptiveQualityManager {
       this.cooldownFrames -= 1;
       return null;
     }
-    if (this.samples.length < 45) return null;
+    if (this.samples.length < 25) return null;
 
     const avg = this.samples.reduce((a, b) => a + b, 0) / this.samples.length;
 
-    // Step down if persistently above 38 ms (< ~26 fps)
-    if (avg > 38 && this.tier !== "low") {
+    // Step down if persistently above 34 ms (< ~29 fps)
+    if (avg > 34 && this.tier !== "low") {
       this.tier = this.tier === "high" ? "medium" : "low";
       this.renderScale = this.tier === "medium" ? 0.85 : 0.72;
-      this.cooldownFrames = 180;
+      this.cooldownFrames = 140;
       return { tier: this.tier, renderScale: this.renderScale, avgFrameMs: avg };
     }
 
     // Step up cautiously if persistently below 18 ms (> ~55 fps)
     if (avg < 18 && this.tier !== "high") {
       this.tier = this.tier === "low" ? "medium" : "high";
-      this.renderScale = this.tier === "high" ? 1.0 : 0.85;
-      this.cooldownFrames = 240;
+      this.renderScale = this.tier === "high" ? 1.0 : 0.9;
+      this.cooldownFrames = 220;
       return { tier: this.tier, renderScale: this.renderScale, avgFrameMs: avg };
     }
 
