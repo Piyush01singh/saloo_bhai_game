@@ -8,8 +8,9 @@ import type {
   SimulationSnapshot,
   StartPreset
 } from "../contracts";
-import { ACTION_PRESETS, ALL_CHAPTERS, SCENES, START_PRESETS, assertValidContent } from "../../content";
+import { ACTION_PRESETS, ALL_CHAPTERS, ASSET_MANIFEST, SCENES, START_PRESETS, assertValidContent } from "../../content";
 import { MissionRunner } from "../missions";
+import { AdaptiveQualityManager, IndexedDbStorage, LeaseAssetCache } from "../platform";
 import {
   FixedClock,
   createDefaultItemOwners,
@@ -82,6 +83,10 @@ export class GameApp {
   readonly clock = new FixedClock();
   readonly audio = new ProceduralAudio();
   readonly renderer = new NoorabadRenderer();
+  readonly storage = new IndexedDbStorage();
+  readonly assetCache = new LeaseAssetCache();
+  readonly qualityManager = new AdaptiveQualityManager("high");
+  private activeBundleLease: { release(): void } | null = null;
   input: InputController | null = null;
   state: SimCoreState;
   settings: SettingsDTO = createDefaultSettings();
@@ -110,6 +115,28 @@ export class GameApp {
     this.renderer.mount(viewport);
     this.input = new InputController(viewport);
     this.bindWindowEvents();
+    this.hydrateFromStorage();
+  }
+
+  private async hydrateFromStorage(): Promise<void> {
+    const savedSettings = await this.storage.loadSettings();
+    if (savedSettings) {
+      this.settings = savedSettings;
+      this.renderer.applyQuality(this.settings.qualityTier, this.qualityManager.getState().renderScale, this.settings.reducedShake);
+    }
+    const savedCampaign = await this.storage.loadCampaign();
+    if (savedCampaign && savedCampaign.schemaVersion <= 2) {
+      this.runner.setProgress(savedCampaign.completedChapters, savedCampaign.unlockedChapters, savedCampaign.facts);
+    }
+    if (this.storage.isSessionOnly()) {
+      this.callbacks.onToast("Storage unavailable — progress is session-only.");
+    }
+  }
+
+  updateSettings(partial: Partial<SettingsDTO>): void {
+    this.settings = { ...this.settings, ...partial };
+    this.renderer.applyQuality(this.settings.qualityTier, this.qualityManager.getState().renderScale, this.settings.reducedShake);
+    this.storage.saveSettings(this.settings).catch(() => undefined);
   }
 
   private bindWindowEvents(): void {
@@ -195,6 +222,12 @@ export class GameApp {
     const tick = (nowMs: number) => {
       const dtReal = (nowMs - this.lastMs) / 1000;
       this.lastMs = nowMs;
+      if (this.settings.adaptiveQuality) {
+        const change = this.qualityManager.recordFrame(dtReal * 1000);
+        if (change) {
+          this.renderer.applyQuality(change.tier, change.renderScale, this.settings.reducedShake);
+        }
+      }
       const steps = this.clock.advance(dtReal);
 
       for (let i = 0; i < steps; i++) {
@@ -331,6 +364,20 @@ export class GameApp {
     this.clock.setPaused(false);
     this.audio.setPaused(false);
     this.cameraMode = ch.lead === "meera" && ch.id === "naaz.wide" ? "viewfinder" : start.playerOnFoot ? "foot" : "chase";
+
+    // Acquire versioned asset bundle lease & release previous lease cleanly
+    const bundleEntry = ASSET_MANIFEST.find((a) => a.id === ch.bundle);
+    const oldLease = this.activeBundleLease;
+    if (bundleEntry) {
+      this.assetCache.acquire(bundleEntry).then((lease) => {
+        this.activeBundleLease = lease;
+        oldLease?.release();
+        this.assetCache.evictUnreferenced();
+      });
+    } else {
+      oldLease?.release();
+      this.activeBundleLease = null;
+    }
 
     this.runner.startChapter(chapterId, undefined, {
       replay: options?.replay,
@@ -504,6 +551,9 @@ export class GameApp {
 
   saveCheckpoint(): void {
     this.safeCheckpoint = this.captureSaveSnapshot();
+    if (!this.runner.getState().isReplay) {
+      this.storage.saveCampaign(this.safeCheckpoint).catch(() => undefined);
+    }
   }
 
   restoreCheckpoint(): void {
@@ -621,6 +671,9 @@ export class GameApp {
 
   dispose(): void {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.activeBundleLease?.release();
+    this.activeBundleLease = null;
+    this.assetCache.evictUnreferenced();
     this.listeners.forEach((fn) => fn());
     this.input?.dispose();
     this.audio.dispose();

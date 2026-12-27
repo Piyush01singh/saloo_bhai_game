@@ -171,10 +171,13 @@ function bootstrap(): void {
         );
         if (line) {
           subtitleBox.style.display = "block";
+          subtitleBox.className = `subtitle-bar subtitle-size-${meta.settings.subtitleSize}`;
+          const showHi = meta.settings.subtitleLanguage === "hi" || meta.settings.subtitleLanguage === "both";
+          const showEn = meta.settings.subtitleLanguage === "en" || meta.settings.subtitleLanguage === "both";
           subtitleBox.innerHTML = `
             <div class="subtitle-speaker">${line.speakerHi} · ${line.speaker}${line.privateAudio ? " (Private Audio)" : ""}</div>
-            <div class="subtitle-hi">${line.hi}</div>
-            <div class="subtitle-en">${line.en}</div>
+            ${showHi ? `<div class="subtitle-hi">${line.hi}</div>` : ""}
+            ${showEn ? `<div class="subtitle-en">${line.en}</div>` : ""}
           `;
         }
       } else {
@@ -275,8 +278,38 @@ function renderOverlay(
     root.innerHTML = `
       <div class="overlay-backdrop">
         <div class="modal-card">
-          <div class="title-kicker">Paused</div>
+          <div class="title-kicker">Paused &amp; Settings</div>
           <div style="font-size:1.25rem; font-weight:700">${meta.chapterTitle}</div>
+          <div class="settings-grid">
+            <div class="settings-row">
+              <span>Subtitles</span>
+              <select id="setLang">
+                <option value="both" ${meta.settings.subtitleLanguage === "both" ? "selected" : ""}>Hindi + English</option>
+                <option value="hi" ${meta.settings.subtitleLanguage === "hi" ? "selected" : ""}>Hindi Only</option>
+                <option value="en" ${meta.settings.subtitleLanguage === "en" ? "selected" : ""}>English Only</option>
+              </select>
+            </div>
+            <div class="settings-row">
+              <span>Subtitle Size</span>
+              <select id="setSize">
+                <option value="small" ${meta.settings.subtitleSize === "small" ? "selected" : ""}>Small</option>
+                <option value="medium" ${meta.settings.subtitleSize === "medium" ? "selected" : ""}>Medium</option>
+                <option value="large" ${meta.settings.subtitleSize === "large" ? "selected" : ""}>Large</option>
+              </select>
+            </div>
+            <div class="settings-row">
+              <span>Quality Tier</span>
+              <select id="setQual">
+                <option value="high" ${meta.settings.qualityTier === "high" ? "selected" : ""}>High</option>
+                <option value="medium" ${meta.settings.qualityTier === "medium" ? "selected" : ""}>Medium</option>
+                <option value="low" ${meta.settings.qualityTier === "low" ? "selected" : ""}>Low</option>
+              </select>
+            </div>
+            <div class="settings-row">
+              <span>Reduced Camera Shake</span>
+              <input type="checkbox" id="setShake" ${meta.settings.reducedShake ? "checked" : ""}>
+            </div>
+          </div>
           <div class="modal-actions">
             <button id="resumeBtn" class="btn btn-primary">Resume</button>
             <button id="cpBtn" class="btn">Restore Checkpoint</button>
@@ -285,6 +318,10 @@ function renderOverlay(
         </div>
       </div>
     `;
+    root.querySelector("#setLang")?.addEventListener("change", (e) => app.updateSettings({ subtitleLanguage: (e.target as HTMLSelectElement).value as "both" | "hi" | "en" }));
+    root.querySelector("#setSize")?.addEventListener("change", (e) => app.updateSettings({ subtitleSize: (e.target as HTMLSelectElement).value as "small" | "medium" | "large" }));
+    root.querySelector("#setQual")?.addEventListener("change", (e) => app.updateSettings({ qualityTier: (e.target as HTMLSelectElement).value as "high" | "medium" | "low" }));
+    root.querySelector("#setShake")?.addEventListener("change", (e) => app.updateSettings({ reducedShake: (e.target as HTMLInputElement).checked }));
     root.querySelector("#resumeBtn")?.addEventListener("click", () => app.togglePause());
     root.querySelector("#cpBtn")?.addEventListener("click", () => {
       app.restoreCheckpoint();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTION_PRESETS, ALL_CHAPTERS, SCENES } from "../content";
+import { ACTION_PRESETS, ALL_CHAPTERS, NAAZ_CHAPTERS, SCENES } from "../content";
 import { MissionRunner } from "../src/missions";
 import { createDefaultItemOwners, createInitialPursuitState, type SimCoreState } from "../src/simulation";
 import { applyPresetEffects } from "../src/systems/interactions";
@@ -45,8 +45,8 @@ describe("Phase 4 · Full Naaz story arc (chapters 1–4)", () => {
     const sim = makeSim();
 
     const expectedLeads = ["kabir", "kabir", "meera", "raghu"];
-    for (let c = 0; c < ALL_CHAPTERS.length; c++) {
-      const ch = ALL_CHAPTERS[c];
+    for (let c = 0; c < NAAZ_CHAPTERS.length; c++) {
+      const ch = NAAZ_CHAPTERS[c];
       expect(ch.lead).toBe(expectedLeads[c]);
       expect(runner.isChapterUnlocked(ch.id)).toBe(true);
       runner.startChapter(ch.id);

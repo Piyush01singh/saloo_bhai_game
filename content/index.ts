@@ -1,9 +1,10 @@
 import { validateContentRegistry } from "../src/contracts";
 import { NAAZ_CHAPTERS } from "./arcs/naaz/chapters";
+import { POSTCARD_CHAPTER } from "./arcs/postcard/chapter";
 import { SCENES } from "./locales/scenes";
 import { ACTION_PRESETS, ASSET_MANIFEST, START_PRESETS } from "./shared/presets";
 
-export const ALL_CHAPTERS = [...NAAZ_CHAPTERS];
+export const ALL_CHAPTERS = [...NAAZ_CHAPTERS, POSTCARD_CHAPTER];
 
 export const CONTENT_REGISTRY = {
   chapters: ALL_CHAPTERS,
@@ -20,4 +21,4 @@ export function assertValidContent(): void {
   }
 }
 
-export { ASSET_MANIFEST, START_PRESETS, ACTION_PRESETS, SCENES, NAAZ_CHAPTERS };
+export { ASSET_MANIFEST, START_PRESETS, ACTION_PRESETS, SCENES, NAAZ_CHAPTERS, POSTCARD_CHAPTER };
