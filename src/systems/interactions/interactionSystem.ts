@@ -24,6 +24,11 @@ export function evaluateActionPreset(state: SimCoreState, preset: ActionPreset):
     return { ready: true, distance: dist };
   }
 
+  if (preset.action === "drive" && state.playerOnFoot) {
+    return { ready: false, distance: distXZ(state.playerTransform.position, state.jeep.position),
+      missingReason: "Walk to the jeep and board" };
+  }
+
   if (preset.zoneCenter && preset.zoneRadius !== undefined && dist > preset.zoneRadius) {
     return {
       ready: false,
@@ -33,9 +38,6 @@ export function evaluateActionPreset(state: SimCoreState, preset: ActionPreset):
   }
 
   if (preset.action === "drive") {
-    if (state.playerOnFoot) {
-      return { ready: false, distance: dist, missingReason: "Get inside the jeep" };
-    }
     if (preset.requireDriver && state.jeep.seats.driver !== preset.requireDriver) {
       return { ready: false, distance: dist, missingReason: `${preset.requireDriver} must drive` };
     }

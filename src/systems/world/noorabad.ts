@@ -92,7 +92,11 @@ export const NOORABAD_ROADS: readonly RoadSegment[] = [
   { id: "r.bazaar_bypass_exit", a: { x: 74, y: 0, z: -42 }, b: { x: 74, y: 0, z: -56 }, width: 6, kind: "lane", route: "market" },
 
   // Return to Naaz / Auto Stand
-  { id: "r.return_naaz", a: { x: 0, y: 0, z: -56 }, b: { x: 0, y: 0, z: -12 }, width: 10, kind: "asphalt", route: "shared" },
+  // Bypass the solid rear wall of Naaz instead of sending cars through the screen.
+  { id: "r.return_naaz", a: { x: 0, y: 0, z: -56 }, b: { x: 0, y: 0, z: -26 }, width: 10, kind: "asphalt", route: "shared" },
+  { id: "r.cinema_turn", a: { x: 0, y: 0, z: -26 }, b: { x: -22, y: 0, z: -26 }, width: 9, kind: "asphalt", route: "shared" },
+  { id: "r.cinema_lane", a: { x: -22, y: 0, z: -26 }, b: { x: -22, y: 0, z: 14 }, width: 9, kind: "asphalt", route: "shared" },
+  { id: "r.cinema_bay", a: { x: -22, y: 0, z: 14 }, b: { x: 0, y: 0, z: 14 }, width: 9, kind: "asphalt", route: "shared" },
 
   // Forest & Riverside Bridge Route
   { id: "r.forest_east", a: { x: 150, y: 0, z: -56 }, b: { x: 150, y: 0, z: -86 }, width: 7.5, kind: "forest", route: "forest" },
@@ -140,6 +144,10 @@ export const NOORABAD_PROTECTED_BAYS: readonly ProtectedBay[] = [
 
 export const NOORABAD_BUILDINGS: readonly BuildingCollider[] = [
   // Naaz Cinema side walls (leaving central aisle/bay open!)
+  { id: "b.row_west", cellId: "naaz", bounds: { minX: -42, minY: 0, minZ: -33, maxX: -30, maxY: 12, maxZ: 49 }, blocksSight: true, label: "Station Road" },
+  { id: "b.row_corner", cellId: "pharmacy", bounds: { minX: -30, minY: 0, minZ: 38, maxX: 5, maxY: 11, maxZ: 48 }, blocksSight: true, label: "Tea stalls" },
+  { id: "b.row_depot", cellId: "pharmacy", bounds: { minX: 17, minY: 0, minZ: 3, maxX: 51, maxY: 9, maxZ: 17 }, blocksSight: true, label: "Depot Lane" },
+  { id: "b.row_east", cellId: "studio", bounds: { minX: 72, minY: 0, minZ: 4, maxX: 113, maxY: 12, maxZ: 17 }, blocksSight: true, label: "Studio Road" },
   { id: "b.naaz_west", cellId: "naaz", bounds: { minX: -14, minY: 0, minZ: -12, maxX: -6.5, maxY: 10, maxZ: 6 }, blocksSight: true, label: "Naaz Cinema West Wing" },
   { id: "b.naaz_east", cellId: "naaz", bounds: { minX: 6.5, minY: 0, minZ: -12, maxX: 14, maxY: 10, maxZ: 6 }, blocksSight: true, label: "Naaz Cinema East Wing" },
   { id: "b.naaz_back", cellId: "naaz", bounds: { minX: -14, minY: 0, minZ: -15, maxX: 14, maxY: 10, maxZ: -12.5 }, blocksSight: true, label: "Naaz Back Wall" },
@@ -159,7 +167,7 @@ export const NOORABAD_BUILDINGS: readonly BuildingCollider[] = [
   { id: "b.studio_vault", cellId: "studio", bounds: { minX: 142, minY: 0, minZ: 38, maxX: 162, maxY: 7, maxZ: 48 }, blocksSight: true, label: "Print Vault" },
 
   // Sadar Bazaar shop blocks (solid cover for pursuit)
-  { id: "b.bazaar_north_1", cellId: "bazaar", bounds: { minX: 14, minY: 0, minZ: -74, maxX: 46, maxY: 7.5, maxZ: -64 }, blocksSight: true, label: "Sweet Shop Row" },
+  { id: "b.bazaar_north_1", cellId: "bazaar", bounds: { minX: 14, minY: 0, minZ: -74, maxX: 29, maxY: 7.5, maxZ: -64 }, blocksSight: true, label: "Sweet Shop Row" },
   { id: "b.bazaar_north_2", cellId: "bazaar", bounds: { minX: 72, minY: 0, minZ: -74, maxX: 112, maxY: 7.5, maxZ: -64 }, blocksSight: true, label: "Bazaar Arcade" },
   { id: "b.bazaar_south", cellId: "bazaar", bounds: { minX: 18, minY: 0, minZ: -34, maxX: 46, maxY: 7, maxZ: -20 }, blocksSight: true, label: "Cinema Corner Block" },
 
@@ -187,26 +195,30 @@ export const NOORABAD_TRAFFIC_LANES: readonly TrafficLane[] = [
     id: "lane.outbound_east",
     loop: true,
     points: [
-      { x: 2.3, y: 0, z: 0 },
+      { x: 2.3, y: 0, z: 11.7 },
       { x: 2.3, y: 0, z: 23.7 },
-      { x: 60, y: 0, z: 23.7 },
       { x: 147, y: 0, z: 23.7 },
       { x: 147, y: 0, z: -53.7 },
       { x: 2.3, y: 0, z: -53.7 },
-      { x: 2.3, y: 0, z: 0 }
+      { x: 2.3, y: 0, z: -23.7 },
+      { x: -19.7, y: 0, z: -23.7 },
+      { x: -19.7, y: 0, z: 11.7 },
+      { x: 2.3, y: 0, z: 11.7 }
     ]
   },
-  // Westbound oncoming loop (always on oncoming right relative to eastbound)
   {
     id: "lane.oncoming_west",
     loop: true,
     points: [
-      { x: -2.3, y: 0, z: 0 },
+      { x: -2.3, y: 0, z: 16.3 },
+      { x: -24.3, y: 0, z: 16.3 },
+      { x: -24.3, y: 0, z: -28.3 },
+      { x: -2.3, y: 0, z: -28.3 },
       { x: -2.3, y: 0, z: -58.3 },
       { x: 64.3, y: 0, z: -58.3 },
       { x: 64.3, y: 0, z: 28.3 },
       { x: -2.3, y: 0, z: 28.3 },
-      { x: -2.3, y: 0, z: 0 }
+      { x: -2.3, y: 0, z: 16.3 }
     ]
   },
   // Auto stand shuttle
@@ -220,6 +232,10 @@ export const NOORABAD_TRAFFIC_LANES: readonly TrafficLane[] = [
       { x: 58, y: 0, z: 23.5 },
       { x: 58, y: 0, z: -53.5 },
       { x: 2.5, y: 0, z: -53.5 },
+      { x: 2.5, y: 0, z: -23.5 },
+      { x: -19.5, y: 0, z: -23.5 },
+      { x: -19.5, y: 0, z: 11.5 },
+      { x: 2.5, y: 0, z: 11.5 },
       { x: 8, y: 0, z: 16 }
     ]
   }

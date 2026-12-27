@@ -19,9 +19,9 @@ import {
 } from "../../simulation";
 
 export const PLAYER_RADIUS = 0.42;
-export const WALK_SPEED = 2.6;
-export const JOG_SPEED = 4.9;
-export const DOOR_INTERACT_RANGE = 2.6;
+export const WALK_SPEED = 2.9;
+export const JOG_SPEED = 5.4;
+export const DOOR_INTERACT_RANGE = 3.2;
 
 /**
  * Seat local offsets relative to jeep center (right-handed Y-up: +Z forward, +X left, -X right).
@@ -144,7 +144,7 @@ export function syncSeatedActors(state: SimCoreState): void {
   }
 }
 
-export function tryBoardJeep(state: SimCoreState): boolean {
+export function canBoardJeep(state: SimCoreState): boolean {
   if (!state.playerOnFoot) return false;
   if (Math.abs(state.jeep.speed) > 1.2) return false;
   const doorPos = localToWorld(state.jeep.position, state.jeep.yaw, JEEP_DOOR_OFFSETS.driver);
@@ -152,7 +152,11 @@ export function tryBoardJeep(state: SimCoreState): boolean {
     distXZ(state.playerTransform.position, doorPos),
     distXZ(state.playerTransform.position, state.jeep.position)
   );
-  if (distToJeep > DOOR_INTERACT_RANGE + 1.2) return false;
+  return distToJeep <= DOOR_INTERACT_RANGE + 1.2;
+}
+
+export function tryBoardJeep(state: SimCoreState): boolean {
+  if (!canBoardJeep(state)) return false;
 
   // Reserve driver seat for active player lead and recover companions safely off-camera
   const lead = state.playerLead;
@@ -166,6 +170,7 @@ export function tryBoardJeep(state: SimCoreState): boolean {
   }
   state.playerOnFoot = false;
   state.firearmEquipped = false; // Automatically stowed in vehicle
+  state.jeep.handbrake = 0; // Release parking brake so driving responds immediately
   syncSeatedActors(state);
   return true;
 }
@@ -176,7 +181,7 @@ export function tryExitJeep(
   bays: readonly ProtectedBay[]
 ): boolean {
   if (state.playerOnFoot) return false;
-  if (Math.abs(state.jeep.speed) > 0.85) return false;
+  if (Math.abs(state.jeep.speed) > 1.2) return false;
 
   let exitPos = localToWorld(state.jeep.position, state.jeep.yaw, JEEP_DOOR_OFFSETS.driver);
   exitPos = clampAgainstProtectedBays(exitPos, PLAYER_RADIUS, bays);
@@ -187,6 +192,9 @@ export function tryExitJeep(
       exitPos.z = res.z;
     }
   }
+  state.jeep.speed = 0;
+  state.jeep.handbrake = 1;
+  state.jeep.seats.driver = null;
   state.playerOnFoot = true;
   state.playerTransform = {
     position: { x: exitPos.x, y: 0, z: exitPos.z },

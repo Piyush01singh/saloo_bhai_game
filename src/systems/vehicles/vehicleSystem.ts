@@ -46,17 +46,17 @@ export function stepJeepPhysics(state: SimCoreState, params: VehicleStepParams):
   const targetBrake = driving ? clamp(input.brake, 0, 1) : 0;
   const targetHandbrake = driving ? clamp(input.handbrake, 0, 1) : 1;
 
-  jeep.throttle = lerp(jeep.throttle, targetThrottle, Math.min(1, dt * 8));
-  jeep.brake = lerp(jeep.brake, targetBrake, Math.min(1, dt * 10));
-  jeep.handbrake = lerp(jeep.handbrake, targetHandbrake, Math.min(1, dt * 12));
+  jeep.throttle = lerp(jeep.throttle, targetThrottle, Math.min(1, dt * 10));
+  jeep.brake = lerp(jeep.brake, targetBrake, Math.min(1, dt * 12));
+  jeep.handbrake = lerp(jeep.handbrake, targetHandbrake, Math.min(1, dt * (targetHandbrake < jeep.handbrake ? 28 : 14)));
 
-  // Steering with self-centering return force
+  // Steering with smooth progressive response & self-centering return force
   if (driving && Math.abs(input.steer) > 0.02) {
-    const speedFactor = clamp(1 - Math.abs(jeep.speed) / 24, 0.45, 1);
+    const speedFactor = clamp(1 - Math.abs(jeep.speed) / 26, 0.48, 1);
     const desired = clamp(input.steer, -1, 1) * MAX_STEER_ANGLE * speedFactor;
-    jeep.steerAngle = lerp(jeep.steerAngle, desired, Math.min(1, dt * 7.5));
+    jeep.steerAngle = lerp(jeep.steerAngle, desired, Math.min(1, dt * 6.8));
   } else {
-    const returnRate = 4.2 + Math.abs(jeep.speed) * 0.45;
+    const returnRate = 4.8 + Math.abs(jeep.speed) * 0.52;
     jeep.steerAngle = lerp(jeep.steerAngle, 0, Math.min(1, dt * returnRate));
   }
 
@@ -66,10 +66,10 @@ export function stepJeepPhysics(state: SimCoreState, params: VehicleStepParams):
 
   if (jeep.throttle > 0.02) {
     if (jeep.speed < -0.2) {
-      accel += 10.5 * surfaceGrip * jeep.throttle;
+      accel += 11.2 * surfaceGrip * jeep.throttle;
       jeep.braking = true;
     } else {
-      accel += 6.2 * surfaceGrip * jeep.throttle * (1 - jeep.speed / (MAX_FORWARD_SPEED + 2));
+      accel += 7.4 * surfaceGrip * jeep.throttle * (1 - jeep.speed / (MAX_FORWARD_SPEED + 3));
     }
   }
 
@@ -80,7 +80,7 @@ export function stepJeepPhysics(state: SimCoreState, params: VehicleStepParams):
       jeep.braking = true;
     } else {
       // Reverse once stopped
-      accel -= 3.6 * jeep.brake;
+      accel -= 4.2 * jeep.brake;
       jeep.reversing = true;
     }
   }
@@ -162,6 +162,20 @@ export function stepJeepPhysics(state: SimCoreState, params: VehicleStepParams):
     }
   }
 
+  // A traffic bump must not push the jeep through a sheltered pavement.
+  nextPos = clampAgainstProtectedBays(nextPos,JEEP_RADIUS,bays);
+  for (const u of state.pursuit.units) {
+    if (!u.active || u.kind !== "barrier") continue;
+    const contact = resolveCircleAABBXZ(nextPos,JEEP_RADIUS,{
+      minX:u.position.x-.35, maxX:u.position.x+.35, minY:0, maxY:2,
+      minZ:u.position.z-1.65, maxZ:u.position.z+1.65
+    });
+    if (contact.hit) {
+      nextPos.x = contact.x;
+      nextPos.z = contact.z;
+      jeep.speed *= .2;
+    }
+  }
   jeep.position.x = nextPos.x;
   jeep.position.z = nextPos.z;
 

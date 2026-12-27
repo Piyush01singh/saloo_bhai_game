@@ -14,10 +14,11 @@ import {
   hasSolidLineOfSight,
   lerp,
   pointInAABBXZ,
+  resolveCircleAABBXZ,
   segmentIntersectsAABB,
   wrapAngle
 } from "../../simulation";
-import { guardDamageAllowed, isProtectedEntity } from "../actors";
+import { clampAgainstProtectedBays, guardDamageAllowed, isProtectedEntity } from "../actors";
 
 export const PURSUIT_DEADLINE_SEC = 180;
 export const PURSUIT_ESCAPE_SEC = 15;
@@ -328,7 +329,8 @@ export function advancePursuitClock(
   tick: number,
   playerPos: Vec3,
   colliders: readonly BuildingCollider[],
-  forceAnySeenOverride?: boolean
+  forceAnySeenOverride?: boolean,
+  bays: readonly ProtectedBay[] = []
 ): "active" | "escaped" | "caught" | "timeout" | "idle" {
   const p = state.pursuit;
   if (!p.active) return "idle";
@@ -362,10 +364,22 @@ export function advancePursuitClock(
       }
     }
 
+    if (unit.kind === "jeep" || unit.kind === "patrol") {
+      for (const c of colliders) {
+        const hit = resolveCircleAABBXZ(unit.position,1.2,c.bounds);
+        if (hit.hit) {
+          unit.position.x = hit.x;
+          unit.position.z = hit.z;
+        }
+      }
+      unit.position = clampAgainstProtectedBays(unit.position,1.2,bays);
+    }
+
     // Arrest progress check
     if (unit.isObserver && (unit.kind === "jeep" || unit.kind === "patrol" || unit.kind === "checkpoint")) {
       const d = distXZ(unit.position, playerPos);
-      if (d <= ARREST_RANGE_M && vehicleStoppedOrFoot) {
+      if (d <= ARREST_RANGE_M && vehicleStoppedOrFoot && hasSolidLineOfSight(
+        {...unit.position, y: 1.5}, {...playerPos, y: 1.2}, colliders)) {
         unit.arrestProgress = clamp(unit.arrestProgress + dt / p.arrestHoldSec, 0, 1);
         if (unit.arrestProgress >= 1) {
           captured = true;
@@ -498,7 +512,7 @@ export function stepResponseSystem(
   }
 
   const playerPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
-  advancePursuitClock(state, dt, tick, playerPos, colliders);
+  advancePursuitClock(state, dt, tick, playerPos, colliders, undefined, bays);
 
   return {
     allowed: allowCheck.allowed,
