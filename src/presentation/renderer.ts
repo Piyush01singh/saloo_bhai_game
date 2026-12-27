@@ -1,0 +1,295 @@
+import * as THREE from "three";
+import type { QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
+import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
+import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
+import {
+  buildJeepVisual,
+  buildPursuitUnitMesh,
+  buildTrafficMesh,
+  buildWildlifeMesh,
+  updateJeepVisual,
+  type JeepVisual
+} from "./vehicleBuilder";
+
+export class NoorabadRenderer implements RendererPort {
+  private renderer: THREE.WebGLRenderer | null = null;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private env: NoorabadSceneRefs;
+  private jeepVis: JeepVisual;
+  private humanRigs = new Map<string, HumanRig>();
+  private trafficMeshes = new Map<string, THREE.Group>();
+  private wildlifeMeshes = new Map<string, THREE.Group>();
+  private pursuitMeshes = new Map<string, THREE.Group>();
+  private container: HTMLElement | null = null;
+  private orbitYaw = 0;
+  private orbitPitch = 0.28;
+  private lastCamPos = new THREE.Vector3(0, 4.2, 4.5);
+  private lastCamTarget = new THREE.Vector3(0, 1.1, 14);
+  private renderScale = 1.0;
+  private reducedShake = false;
+  private unsupported = false;
+
+  constructor() {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color("#0c131b");
+    this.scene.fog = new THREE.FogExp2("#0f1922", 0.0115);
+
+    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 280);
+
+    // Subtle cool moonlight + warm city bounce hemisphere (preserves dark fabric detail!)
+    const hemi = new THREE.HemisphereLight("#6d8da8", "#2d2822", 0.92);
+    this.scene.add(hemi);
+
+    const moon = new THREE.DirectionalLight("#a8c8e2", 0.65);
+    moon.position.set(-40, 62, 35);
+    moon.castShadow = true;
+    moon.shadow.mapSize.set(1024, 1024);
+    moon.shadow.camera.near = 10;
+    moon.shadow.camera.far = 160;
+    const sc = 48;
+    moon.shadow.camera.left = -sc;
+    moon.shadow.camera.right = sc;
+    moon.shadow.camera.top = sc;
+    moon.shadow.camera.bottom = -sc;
+    this.scene.add(moon);
+
+    this.env = buildNoorabadEnvironment();
+    this.scene.add(this.env.root);
+
+    this.jeepVis = buildJeepVisual();
+    this.scene.add(this.jeepVis.root);
+  }
+
+  mount(container: HTMLElement): void {
+    this.container = container;
+    try {
+      const canvas = document.createElement("canvas");
+      const gl = canvas.getContext("webgl2");
+      if (!gl) {
+        this.unsupported = true;
+        container.innerHTML = `<div class="compat-error"><h2>WebGL2 Required</h2><p>Reel Run — Aakhri Show requires a browser with WebGL2 support. Please update your browser or enable hardware acceleration.</p></div>`;
+        return;
+      }
+      this.renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: true, powerPreference: "default" });
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * this.renderScale);
+      this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.18;
+      container.innerHTML = "";
+      container.appendChild(this.renderer.domElement);
+    } catch {
+      this.unsupported = true;
+      container.innerHTML = `<div class="compat-error"><h2>Unable to Initialize 3D Graphics</h2><p>Your device could not start WebGL2.</p></div>`;
+    }
+  }
+
+  applyQuality(tier: QualityTier, renderScale: number, reducedShake: boolean): void {
+    this.renderScale = renderScale;
+    this.reducedShake = reducedShake;
+    if (this.renderer && this.container) {
+      const dprCap = tier === "high" ? 2.0 : tier === "medium" ? 1.5 : 1.0;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * renderScale);
+      this.renderer.shadowMap.enabled = tier !== "low";
+      this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+    }
+    this.env.setRainDensity(tier === "high" ? 1.0 : tier === "medium" ? 0.65 : 0.35);
+  }
+
+  addOrbitDelta(dx: number, dy: number): void {
+    this.orbitYaw = Math.max(-1.4, Math.min(1.4, this.orbitYaw - dx * 0.005));
+    this.orbitPitch = Math.max(0.08, Math.min(0.85, this.orbitPitch + dy * 0.004));
+  }
+
+  resetOrbit(): void {
+    this.orbitYaw = 0;
+    this.orbitPitch = 0.28;
+  }
+
+  resize(width: number, height: number): void {
+    if (!this.renderer || width <= 0 || height <= 0) return;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+    this.renderer.domElement.style.width = "100%";
+    this.renderer.domElement.style.height = "100%";
+  }
+
+  render(snapshot: SimulationSnapshot, _alpha: number): void {
+    if (this.unsupported || !this.renderer) return;
+
+    const timeSec = snapshot.activeTimeSec;
+
+    // Update hero jeep
+    updateJeepVisual(this.jeepVis, snapshot.jeep);
+
+    // Sync actors (realistic sleepers, leads, bystanders)
+    const activeActorIds = new Set<string>();
+    for (const actor of snapshot.actors) {
+      activeActorIds.add(actor.id);
+      let rig = this.humanRigs.get(actor.id);
+      if (!rig) {
+        rig = buildHumanRig(actor);
+        this.humanRigs.set(actor.id, rig);
+        this.scene.add(rig.root);
+      }
+      updateHumanRig(rig, actor, timeSec);
+    }
+    for (const [id, rig] of this.humanRigs) {
+      if (!activeActorIds.has(id)) {
+        this.scene.remove(rig.root);
+        this.humanRigs.delete(id);
+      }
+    }
+
+    // Sync traffic
+    for (const tv of snapshot.traffic) {
+      let mesh = this.trafficMeshes.get(tv.id);
+      if (!mesh) {
+        mesh = buildTrafficMesh(tv);
+        this.trafficMeshes.set(tv.id, mesh);
+        this.scene.add(mesh);
+      }
+      mesh.position.set(tv.position.x, 0, tv.position.z);
+      mesh.rotation.y = tv.yaw;
+      const blink = Math.floor(timeSec * 2.5) % 2 === 0;
+      const indL = mesh.getObjectByName("indL");
+      const indR = mesh.getObjectByName("indR");
+      if (indL) indL.visible = tv.indicator === "left" && blink;
+      if (indR) indR.visible = tv.indicator === "right" && blink;
+    }
+
+    // Sync wildlife
+    for (const w of snapshot.wildlife) {
+      let mesh = this.wildlifeMeshes.get(w.id);
+      if (!mesh) {
+        mesh = buildWildlifeMesh(w);
+        this.wildlifeMeshes.set(w.id, mesh);
+        this.scene.add(mesh);
+      }
+      mesh.position.set(w.position.x, 0, w.position.z);
+      mesh.rotation.y = w.yaw;
+      mesh.rotation.z = w.injured ? Math.PI / 2 : 0;
+    }
+
+    // Sync pursuit units
+    const activeUnitIds = new Set<string>();
+    for (const u of snapshot.pursuit.units) {
+      if (!u.active) continue;
+      activeUnitIds.add(u.id);
+      let mesh = this.pursuitMeshes.get(u.id);
+      if (!mesh) {
+        mesh = buildPursuitUnitMesh(u);
+        this.pursuitMeshes.set(u.id, mesh);
+        this.scene.add(mesh);
+      }
+      mesh.position.set(u.position.x, 0, u.position.z);
+      mesh.rotation.y = u.yaw + (u.sweepAngle ?? 0);
+      const siren = mesh.getObjectByName("siren") as THREE.Mesh | undefined;
+      if (siren) {
+        const flash = Math.floor(timeSec * 6) % 2 === 0;
+        (siren.material as THREE.MeshBasicMaterial).color.setHex(
+          u.kind === "rescue"
+            ? flash ? 0xffb340 : 0xffffff
+            : u.service === "ranger"
+            ? flash ? 0x3ce68a : 0x164a2e
+            : flash ? 0xff2b2b : 0x2b7fff
+        );
+      }
+    }
+    for (const [id, mesh] of this.pursuitMeshes) {
+      if (!activeUnitIds.has(id)) {
+        this.scene.remove(mesh);
+        this.pursuitMeshes.delete(id);
+      }
+    }
+
+    // Ambient rotating props
+    this.env.ceilingFan.rotation.y = timeSec * 1.4;
+    this.env.peacockVane.rotation.y = Math.sin(timeSec * 0.25) * 0.22;
+    this.env.updateCinemaScreen(snapshot.cinemaScreenState);
+    this.env.updateNaazLetters(snapshot.naazLettersLit);
+
+    // Camera modes
+    const jeep = snapshot.jeep;
+    const focus = snapshot.playerOnFoot ? snapshot.playerTransform.position : jeep.position;
+    const yaw = snapshot.playerOnFoot ? snapshot.playerTransform.yaw : jeep.yaw;
+    const desiredPos = new THREE.Vector3();
+    const desiredTarget = new THREE.Vector3();
+
+    const shake = this.reducedShake ? 0 : Math.min(0.04, Math.abs(jeep.suspensionVel) * 0.015);
+    const shakeY = shake * Math.sin(timeSec * 28);
+
+    if (snapshot.cameraMode === "occupants" && !snapshot.playerOnFoot) {
+      // Front-facing view of occupants (Kabir, Meera, mirror & dashboard seam!)
+      desiredPos.set(
+        jeep.position.x + Math.sin(jeep.yaw) * 1.65,
+        1.52 + jeep.suspensionY,
+        jeep.position.z + Math.cos(jeep.yaw) * 1.65
+      );
+      desiredTarget.set(
+        jeep.position.x + Math.sin(jeep.yaw) * -0.1,
+        1.2 + jeep.suspensionY,
+        jeep.position.z + Math.cos(jeep.yaw) * -0.1
+      );
+    } else if (snapshot.cameraMode === "viewfinder") {
+      // Meera's viewfinder over-shoulder / elevated framing
+      desiredPos.set(
+        focus.x + Math.sin(yaw) * 0.65,
+        1.58,
+        focus.z + Math.cos(yaw) * 0.65
+      );
+      desiredTarget.set(
+        focus.x + Math.sin(yaw + this.orbitYaw) * 18,
+        1.7 + (this.orbitPitch - 0.28) * 10,
+        focus.z + Math.cos(yaw + this.orbitYaw) * 18
+      );
+    } else if (snapshot.playerOnFoot || snapshot.cameraMode === "foot") {
+      const dist = 4.6;
+      const camYaw = yaw + this.orbitYaw;
+      desiredPos.set(
+        focus.x - Math.sin(camYaw) * dist,
+        2.35 + (this.orbitPitch - 0.28) * 3,
+        focus.z - Math.cos(camYaw) * dist
+      );
+      desiredTarget.set(focus.x, 1.25, focus.z);
+    } else {
+      // Default slightly raised rear chase view with clear near kerb (bounded orbit)
+      const dist = snapshot.cameraMode === "orbit" ? 7.8 : 7.0;
+      const camYaw = yaw + this.orbitYaw;
+      desiredPos.set(
+        jeep.position.x - Math.sin(camYaw) * dist,
+        3.25 + (this.orbitPitch - 0.28) * 4.5 + shakeY,
+        jeep.position.z - Math.cos(camYaw) * dist
+      );
+      desiredTarget.set(
+        jeep.position.x + Math.sin(yaw) * 4.5,
+        1.15,
+        jeep.position.z + Math.cos(yaw) * 4.5
+      );
+    }
+
+    // Clamp camera above ground & smooth follow
+    desiredPos.y = Math.max(0.85, desiredPos.y);
+    this.lastCamPos.lerp(desiredPos, 0.14);
+    this.lastCamTarget.lerp(desiredTarget, 0.18);
+    this.camera.position.copy(this.lastCamPos);
+    this.camera.lookAt(this.lastCamTarget);
+
+    // Rain centered around camera focus
+    this.env.updateRain(1 / 60, snapshot.rainIntensity, this.lastCamTarget);
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose(): void {
+    this.humanRigs.clear();
+    this.trafficMeshes.clear();
+    this.wildlifeMeshes.clear();
+    this.pursuitMeshes.clear();
+    this.renderer?.dispose();
+    this.renderer = null;
+  }
+}

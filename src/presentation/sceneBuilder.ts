@@ -1,0 +1,580 @@
+import * as THREE from "three";
+import { NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS, NOORABAD_ROADS, NOORABAD_SPEED_HUMPS } from "../systems/world/noorabad";
+import {
+  createBrickTexture,
+  createCinemaScreenTexture,
+  createSignTexture,
+  createWetAsphaltTexture
+} from "./textures";
+
+export interface NoorabadSceneRefs {
+  root: THREE.Group;
+  cinemaScreen: THREE.Mesh;
+  cinemaScreenMode: string;
+  naazLetterMeshes: THREE.Mesh[];
+  ceilingFan: THREE.Group;
+  peacockVane: THREE.Group;
+  updateCinemaScreen: (mode: "blank" | "film_tight" | "film_dev_insert" | "credits" | "photos" | "b2_full" | "dark") => void;
+  updateNaazLetters: (litCount: number) => void;
+  updateRain: (dt: number, intensity: number, center: THREE.Vector3) => void;
+  setRainDensity: (scale: number) => void;
+}
+
+export function buildNoorabadEnvironment(): NoorabadSceneRefs {
+  const root = new THREE.Group();
+  root.name = "noorabad_environment";
+
+  // Dark night ground plane with subtle wet reflection feel
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(420, 320),
+    new THREE.MeshStandardMaterial({ color: "#151a1c", roughness: 0.94, metalness: 0.04 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(70, -0.02, -30);
+  ground.receiveShadow = true;
+  root.add(ground);
+
+  // River cutting beneath the iron truss bridge (z = -72 to -102, x = 68..118)
+  const river = new THREE.Mesh(
+    new THREE.PlaneGeometry(180, 34),
+    new THREE.MeshStandardMaterial({
+      color: "#0e1d26",
+      roughness: 0.14,
+      metalness: 0.72
+    })
+  );
+  river.rotation.x = -Math.PI / 2;
+  river.position.set(92, -1.8, -86);
+  root.add(river);
+
+  // Wet Asphalt PBR textures shared across roads
+  const asphalt = createWetAsphaltTexture();
+  const roadMat = new THREE.MeshStandardMaterial({
+    map: asphalt.map,
+    roughnessMap: asphalt.roughnessMap,
+    roughness: 0.58,
+    metalness: 0.18
+  });
+  const forestRoadMat = new THREE.MeshStandardMaterial({
+    color: "#22241f",
+    roughness: 0.75,
+    metalness: 0.08
+  });
+  const bridgeDeckMat = new THREE.MeshStandardMaterial({
+    color: "#36383b",
+    roughness: 0.62,
+    metalness: 0.45
+  });
+
+  // Roads
+  for (const r of NOORABAD_ROADS) {
+    const dx = r.b.x - r.a.x;
+    const dz = r.b.z - r.a.z;
+    const len = Math.hypot(dx, dz);
+    const angle = Math.atan2(dx, dz);
+    const mat = r.kind === "forest" ? forestRoadMat : r.kind === "bridge" ? bridgeDeckMat : roadMat;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(r.width, 0.06, len + 2.2), mat);
+    mesh.position.set((r.a.x + r.b.x) / 2, r.kind === "bridge" ? 0.02 : 0.0, (r.a.z + r.b.z) / 2);
+    mesh.rotation.y = angle;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+
+    // Subtle white centre-line dashes (Indian road marking)
+    if (len > 14 && r.kind !== "lane") {
+      const dashCount = Math.floor(len / 7);
+      const dashGeo = new THREE.PlaneGeometry(0.16, 2.2);
+      const dashMat = new THREE.MeshBasicMaterial({ color: "#b5b0a2", transparent: true, opacity: 0.45 });
+      for (let i = 1; i < dashCount; i++) {
+        const t = i / dashCount;
+        const dash = new THREE.Mesh(dashGeo, dashMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.rotation.z = -angle;
+        dash.position.set(r.a.x + dx * t, 0.04, r.a.z + dz * t);
+        root.add(dash);
+      }
+    }
+  }
+
+  // Indian painted speed humps
+  const humpMat = new THREE.MeshStandardMaterial({ color: "#d6a42b", roughness: 0.72 });
+  for (const h of NOORABAD_SPEED_HUMPS) {
+    const hump = new THREE.Mesh(new THREE.BoxGeometry(h.width, h.height, h.length), humpMat);
+    hump.position.set(h.position.x, h.height * 0.35, h.position.z);
+    hump.rotation.y = h.yaw;
+    hump.receiveShadow = true;
+    root.add(hump);
+  }
+
+  // Building shells
+  const brickTex = createBrickTexture();
+  const plasterMat = new THREE.MeshStandardMaterial({ color: "#c2b69e", roughness: 0.88 });
+  const brickMat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.86 });
+  const darkWallMat = new THREE.MeshStandardMaterial({ color: "#4d504c", roughness: 0.85 });
+
+  for (const b of NOORABAD_BUILDINGS) {
+    const w = b.bounds.maxX - b.bounds.minX;
+    const h = b.bounds.maxY - b.bounds.minY;
+    const d = b.bounds.maxZ - b.bounds.minZ;
+    const mat = b.id.includes("depot") ? brickMat : b.id.includes("studio") ? darkWallMat : plasterMat;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set((b.bounds.minX + b.bounds.maxX) / 2, h / 2, (b.bounds.minZ + b.bounds.maxZ) / 2);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+  }
+
+  // === NAAZ CINEMA (iconic hero landmark) ===
+  const naazGroup = new THREE.Group();
+  naazGroup.position.set(0, 0, 0);
+
+  // Cream plaster front marquee awning
+  const marquee = new THREE.Mesh(
+    new THREE.BoxGeometry(16.5, 0.55, 5.4),
+    new THREE.MeshStandardMaterial({ color: "#d4c8b0", roughness: 0.82 })
+  );
+  marquee.position.set(0, 4.6, 5.8);
+  naazGroup.add(marquee);
+
+  // Bilingual glowing red sign: नाज़ सिनेमा · Naaz Cinema
+  const naazSignTex = createSignTexture({
+    bg: "#261614",
+    border: "#d44a3c",
+    textHi: "नाज़ सिनेमा",
+    textEn: "NAAZ CINEMA · AAKHRI SHOW",
+    hiColor: "#ff4838",
+    enColor: "#f0d7b8",
+    glow: true,
+    width: 640,
+    height: 200
+  });
+  const naazSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(11.5, 2.5),
+    new THREE.MeshBasicMaterial({ map: naazSignTex })
+  );
+  naazSign.position.set(0, 6.2, 6.15);
+  naazGroup.add(naazSign);
+
+  // Four individual N-A-A-Z neon letters that go dark one by one in Chapter 4 finale!
+  const naazLetterMeshes: THREE.Mesh[] = [];
+  const letters = ["N", "A", "A", "Z"];
+  letters.forEach((ch, idx) => {
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#1d1010";
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = "#ff4433";
+    ctx.font = "900 48px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(ch, 32, 34);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const letterMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.1, 1.1),
+      new THREE.MeshBasicMaterial({ map: tex, color: 0xffffff })
+    );
+    letterMesh.position.set(-2.1 + idx * 1.4, 8.2, 6.15);
+    naazGroup.add(letterMesh);
+    naazLetterMeshes.push(letterMesh);
+  });
+
+  // Cinema screen visible through the open centre aisle!
+  const cinemaScreenMat = new THREE.MeshBasicMaterial({ map: createCinemaScreenTexture("blank") });
+  const cinemaScreen = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 4.9), cinemaScreenMat);
+  cinemaScreen.position.set(0, 3.8, -11.9);
+  naazGroup.add(cinemaScreen);
+
+  // Reflective puddle under Naaz marquee reflecting red letters
+  const puddle = new THREE.Mesh(
+    new THREE.CircleGeometry(3.4, 24),
+    new THREE.MeshStandardMaterial({
+      color: "#3d1b19",
+      roughness: 0.05,
+      metalness: 0.85
+    })
+  );
+  puddle.rotation.x = -Math.PI / 2;
+  puddle.position.set(0.4, 0.045, 9.8);
+  naazGroup.add(puddle);
+
+  // Warm marquee light
+  const naazLight = new THREE.PointLight("#ffad7a", 28, 28, 1.4);
+  naazLight.position.set(0, 4.1, 7.6);
+  naazGroup.add(naazLight);
+
+  // Auto stand painted sign
+  const autoSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.2, 1.4),
+    new THREE.MeshBasicMaterial({
+      map: createSignTexture({
+        bg: "#1b4a33",
+        border: "#f0c832",
+        textHi: "ऑटो स्टैंड",
+        textEn: "AUTO STAND",
+        hiColor: "#f7dc6f"
+      })
+    })
+  );
+  autoSign.position.set(9.5, 2.8, 15.5);
+  autoSign.rotation.y = Math.PI / 4;
+  naazGroup.add(autoSign);
+  root.add(naazGroup);
+
+  // === PHARMACY BEND & PROTECTED RECESSED BAYS ===
+  const pharmGroup = new THREE.Group();
+  // Recessed raised footpath platform
+  const footpath = new THREE.Mesh(
+    new THREE.BoxGeometry(43, 0.18, 6.4),
+    new THREE.MeshStandardMaterial({ color: "#3d3f3d", roughness: 0.78 })
+  );
+  footpath.position.set(26.5, 0.08, 34.4);
+  footpath.receiveShadow = true;
+  pharmGroup.add(footpath);
+
+  // Cool fluorescent tube awning light over pharmacy (critical for night acceptance test!)
+  const pharmAwning = new THREE.Mesh(
+    new THREE.BoxGeometry(42, 0.25, 4.2),
+    new THREE.MeshStandardMaterial({ color: "#575c5e", roughness: 0.72 })
+  );
+  pharmAwning.position.set(26.5, 3.65, 34.8);
+  pharmGroup.add(pharmAwning);
+
+  const pharmSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.5, 2.0),
+    new THREE.MeshBasicMaterial({
+      map: createSignTexture({
+        bg: "#15472f",
+        border: "#d8eee2",
+        textHi: "दवाइयाँ",
+        textEn: "MEDICINES · PHARMACY",
+        hiColor: "#e6fff0",
+        glow: true
+      })
+    })
+  );
+  pharmSign.position.set(16.2, 4.85, 36.2);
+  pharmSign.rotation.y = Math.PI;
+  pharmGroup.add(pharmSign);
+
+  // Soft cool tube lights + broad awning bounce fill (NO harsh bloom, dark fabric stays readable!)
+  for (const lx of [12, 18, 32, 38]) {
+    const tube = new THREE.Mesh(
+      new THREE.BoxGeometry(2.4, 0.08, 0.14),
+      new THREE.MeshBasicMaterial({ color: "#d6eef0" })
+    );
+    tube.position.set(lx, 3.45, 33.4);
+    pharmGroup.add(tube);
+
+    const fill = new THREE.PointLight("#cce4ea", 18, 18, 1.3);
+    fill.position.set(lx, 3.2, 33.0);
+    pharmGroup.add(fill);
+  }
+
+  // Continuous iron safety rails & bollards guarding BOTH protected bays!
+  const railMat = new THREE.MeshStandardMaterial({ color: "#565e66", roughness: 0.48, metalness: 0.75 });
+  for (const bay of NOORABAD_PROTECTED_BAYS) {
+    const len = bay.bounds.maxX - bay.bounds.minX;
+    const cx = (bay.bounds.minX + bay.bounds.maxX) / 2;
+    const rz = bay.bounds.minZ;
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.08), railMat);
+    topBar.position.set(cx, 0.96, rz);
+    const midBar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.06), railMat);
+    midBar.position.set(cx, 0.52, rz);
+    pharmGroup.add(topBar, midBar);
+
+    const posts = Math.max(4, Math.floor(len / 2.6));
+    for (let i = 0; i <= posts; i++) {
+      const px = bay.bounds.minX + (len * i) / posts;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 1.0, 8), railMat);
+      post.position.set(px, 0.5, rz);
+      pharmGroup.add(post);
+    }
+  }
+  root.add(pharmGroup);
+
+  // === RAGHU MOTORS (रघु मोटर्स) ===
+  const garageGroup = new THREE.Group();
+  garageGroup.position.set(50, 0, -28);
+  const shutter = new THREE.Mesh(
+    new THREE.BoxGeometry(9.6, 4.2, 0.2),
+    new THREE.MeshStandardMaterial({ color: "#2d5d8c", roughness: 0.6, metalness: 0.45 })
+  );
+  shutter.position.set(0, 3.6, -7.8); // half-open blue shutter
+  garageGroup.add(shutter);
+
+  const garageSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.2, 2.0),
+    new THREE.MeshBasicMaterial({
+      map: createSignTexture({
+        bg: "#1e3a57",
+        border: "#f0c832",
+        textHi: "रघु मोटर्स",
+        textEn: "RAGHU MOTORS",
+        hiColor: "#f7e6a8"
+      })
+    })
+  );
+  garageSign.position.set(0, 5.4, -7.4);
+  garageGroup.add(garageSign);
+
+  // Tracing table (glows softly inside garage)
+  const tracingTable = new THREE.Mesh(
+    new THREE.BoxGeometry(2.2, 0.9, 1.3),
+    new THREE.MeshStandardMaterial({ color: "#e8e3cf", emissive: "#ffe4a8", emissiveIntensity: 0.55 })
+  );
+  tracingTable.position.set(-1.5, 0.45, -3.5);
+  garageGroup.add(tracingTable);
+
+  // Old ceiling fan
+  const ceilingFan = new THREE.Group();
+  ceilingFan.position.set(0, 4.8, -3.2);
+  for (let i = 0; i < 3; i++) {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 0.18), new THREE.MeshStandardMaterial({ color: "#3d3d3c" }));
+    blade.rotation.y = (i * Math.PI * 2) / 3;
+    ceilingFan.add(blade);
+  }
+  garageGroup.add(ceilingFan);
+
+  const garageLight = new THREE.PointLight("#ffe2b0", 24, 22, 1.3);
+  garageLight.position.set(0, 3.8, -2.5);
+  garageGroup.add(garageLight);
+  root.add(garageGroup);
+
+  // === OLD STUDIO & CUTTING ROOM ===
+  const studioGroup = new THREE.Group();
+  studioGroup.position.set(150, 0, 26);
+  const canopy = new THREE.Mesh(
+    new THREE.BoxGeometry(14, 0.22, 12),
+    new THREE.MeshStandardMaterial({ color: "#4e5759", roughness: 0.72, metalness: 0.5 })
+  );
+  canopy.position.set(0, 4.8, -4);
+  studioGroup.add(canopy);
+
+  // Rewind bench with reel tins
+  const bench = new THREE.Mesh(
+    new THREE.BoxGeometry(3.2, 0.95, 1.1),
+    new THREE.MeshStandardMaterial({ color: "#694e36", roughness: 0.85 })
+  );
+  bench.position.set(5.2, 0.47, -2);
+  studioGroup.add(bench);
+  const tinSix = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.28, 0.09, 16),
+    new THREE.MeshStandardMaterial({ color: "#a8b0b5", metalness: 0.75, roughness: 0.35 })
+  );
+  tinSix.position.set(5.5, 1.0, -2);
+  studioGroup.add(tinSix);
+
+  const studioSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(7.2, 1.8),
+    new THREE.MeshBasicMaterial({
+      map: createSignTexture({
+        bg: "#2e241d",
+        border: "#b89c72",
+        textHi: "पुराना स्टूडियो",
+        textEn: "CUTTING ROOM · VAULT 17",
+        hiColor: "#f0d9ad"
+      })
+    })
+  );
+  studioSign.position.set(0, 5.9, 1.8);
+  studioSign.rotation.y = Math.PI;
+  studioGroup.add(studioSign);
+
+  const studioLight = new THREE.PointLight("#ffd699", 22, 24, 1.25);
+  studioLight.position.set(2, 4.0, -2.5);
+  studioGroup.add(studioLight);
+  root.add(studioGroup);
+
+  // === SADAR BAZAAR (सदर बाज़ार) ===
+  const bazaarSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.8, 1.8),
+    new THREE.MeshBasicMaterial({
+      map: createSignTexture({
+        bg: "#164675",
+        border: "#e8eef2",
+        textHi: "सदर बाज़ार",
+        textEn: "SADAR BAZAAR · DELIVERY LANE ↗",
+        hiColor: "#ffffff"
+      })
+    })
+  );
+  bazaarSign.position.set(126, 4.4, -51);
+  bazaarSign.rotation.y = Math.PI / 2;
+  root.add(bazaarSign);
+
+  const bazaarLight = new THREE.PointLight("#ffc77d", 24, 28, 1.3);
+  bazaarLight.position.set(92, 4.5, -56);
+  root.add(bazaarLight);
+
+  // === RIVER GHAT, IRON TRUSS BRIDGE & PEACOCK WEATHER VANE ===
+  const ghatGroup = new THREE.Group();
+  const trussMat = new THREE.MeshStandardMaterial({ color: "#383c3e", roughness: 0.65, metalness: 0.68 });
+  // 6 iron bridge girders spanning x = 68..118 at z = -86 (3rd girder features broken finial!)
+  for (let i = 0; i <= 5; i++) {
+    const gx = 68 + i * 10;
+    for (const gz of [-82.7, -89.3]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 4.8, 0.35), trussMat);
+      post.position.set(gx, 2.4, gz);
+      ghatGroup.add(post);
+      if (i < 5) {
+        const diag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 6.2, 0.22), trussMat);
+        diag.position.set(gx + 5, 2.4, gz);
+        diag.rotation.z = i % 2 === 0 ? 0.85 : -0.85;
+        ghatGroup.add(diag);
+      }
+    }
+    const crossTop = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 6.9), trussMat);
+    crossTop.position.set(gx, 4.75, -86);
+    ghatGroup.add(crossTop);
+  }
+
+  // Pump house board: नदी घाट · River Ghat
+  const ghatSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 1.6),
+    new THREE.MeshBasicMaterial({
+      map: createSignTexture({
+        bg: "#154970",
+        border: "#cfe6f5",
+        textHi: "नदी घाट",
+        textEn: "RIVER GHAT · PUMP HOUSE",
+        hiColor: "#f0f9ff"
+      })
+    })
+  );
+  ghatSign.position.set(61, 4.2, -68.8);
+  ghatGroup.add(ghatSign);
+
+  // Rotating peacock weather vane atop pump house (alignment landmark for Ch 2 & Ch 3!)
+  const peacockVane = new THREE.Group();
+  peacockVane.position.set(61, 7.2, -73);
+  const vaneMast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.8), trussMat);
+  const vaneBird = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 0.32, 0.12),
+    new THREE.MeshStandardMaterial({ color: "#2d8a68", metalness: 0.45, roughness: 0.4 })
+  );
+  vaneBird.position.y = 0.78;
+  peacockVane.add(vaneMast, vaneBird);
+  ghatGroup.add(peacockVane);
+
+  const ghatLight = new THREE.PointLight("#c4e4ea", 22, 24, 1.3);
+  ghatLight.position.set(61, 4.4, -67);
+  ghatGroup.add(ghatLight);
+
+  // Instanced rain-dark trees bordering the forest road & river
+  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 4.2, 6);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: "#2e241b", roughness: 0.95 });
+  const canopyGeo = new THREE.DodecahedronGeometry(2.3, 0);
+  const canopyMat = new THREE.MeshStandardMaterial({ color: "#1d3020", roughness: 0.9 });
+  const treeCoords: [number, number][] = [
+    [142, -74], [134, -96], [122, -97], [156, -78], [158, -94],
+    [48, -96], [36, -96], [24, -76], [18, -96], [8, -74], [160, -28]
+  ];
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCoords.length);
+  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCoords.length);
+  const dummy = new THREE.Object3D();
+  treeCoords.forEach(([tx, tz], i) => {
+    dummy.position.set(tx, 2.1, tz);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    trunks.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(tx, 5.2, tz);
+    dummy.scale.setScalar(0.85 + (i % 3) * 0.18);
+    dummy.updateMatrix();
+    canopies.setMatrixAt(i, dummy.matrix);
+  });
+  ghatGroup.add(trunks, canopies);
+  root.add(ghatGroup);
+
+  // Warm streetlamps alternating with cool tubes along Pharmacy & Market
+  const poleMat = new THREE.MeshStandardMaterial({ color: "#2d3238", roughness: 0.7 });
+  for (const [lx, lz, col] of [
+    [6, 22, "#ffca80"],
+    [48, 22, "#c8e0e8"],
+    [82, 22, "#ffca80"],
+    [120, 22, "#c8e0e8"],
+    [34, -52, "#ffca80"],
+    [12, -52, "#c8e0e8"]
+  ] as [number, number, string][]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.6, 6), poleMat);
+    pole.position.set(lx, 2.8, lz);
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 8, 6),
+      new THREE.MeshBasicMaterial({ color: col })
+    );
+    bulb.position.set(lx, 5.65, lz);
+    root.add(pole, bulb);
+  }
+
+  // === Short-range Rain Streaks ===
+  const rainCount = 900;
+  const rainGeo = new THREE.BufferGeometry();
+  const rainPositions = new Float32Array(rainCount * 6);
+  for (let i = 0; i < rainCount; i++) {
+    const rx = (Math.random() - 0.5) * 34;
+    const ry = Math.random() * 14;
+    const rz = (Math.random() - 0.5) * 34;
+    rainPositions[i * 6] = rx;
+    rainPositions[i * 6 + 1] = ry;
+    rainPositions[i * 6 + 2] = rz;
+    rainPositions[i * 6 + 3] = rx - 0.08;
+    rainPositions[i * 6 + 4] = ry - 0.65;
+    rainPositions[i * 6 + 5] = rz;
+  }
+  rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+  const rainMat = new THREE.LineBasicMaterial({ color: "#b8d0dc", transparent: true, opacity: 0.28 });
+  const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+  rainLines.frustumCulled = false;
+  root.add(rainLines);
+
+  let currentScreenMode = "blank";
+  let rainDensityScale = 1.0;
+
+  return {
+    root,
+    cinemaScreen,
+    cinemaScreenMode: currentScreenMode,
+    naazLetterMeshes,
+    ceilingFan,
+    peacockVane,
+    updateCinemaScreen(mode) {
+      if (mode === currentScreenMode) return;
+      currentScreenMode = mode;
+      const mat = cinemaScreen.material as THREE.MeshBasicMaterial;
+      mat.map?.dispose();
+      mat.map = createCinemaScreenTexture(mode);
+      mat.needsUpdate = true;
+    },
+    updateNaazLetters(litCount) {
+      naazLetterMeshes.forEach((m, idx) => {
+        const mat = m.material as THREE.MeshBasicMaterial;
+        const lit = idx < litCount;
+        mat.color.setHex(lit ? 0xffffff : 0x2a1414);
+        mat.opacity = lit ? 1 : 0.45;
+        mat.transparent = !lit;
+      });
+    },
+    updateRain(dt, intensity, center) {
+      const effective = intensity * rainDensityScale;
+      rainLines.visible = effective > 0.04;
+      if (!rainLines.visible) return;
+      rainMat.opacity = Math.min(0.32, effective * 0.34);
+      rainLines.position.set(center.x, 0, center.z);
+      const posAttr = rainGeo.getAttribute("position") as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const fall = (11 + effective * 6) * dt;
+      const activeCount = Math.floor(rainCount * Math.min(1, effective));
+      for (let i = 0; i < activeCount; i++) {
+        let y1 = arr[i * 6 + 1] - fall;
+        if (y1 < 0) y1 += 14;
+        arr[i * 6 + 1] = y1;
+        arr[i * 6 + 4] = y1 - 0.65;
+      }
+      posAttr.needsUpdate = true;
+    },
+    setRainDensity(scale) {
+      rainDensityScale = Math.max(0, Math.min(1, scale));
+    }
+  };
+}

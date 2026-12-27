@@ -1,0 +1,301 @@
+import type {
+  ActorState,
+  BuildingCollider,
+  InputState,
+  Lead,
+  ProtectedBay,
+  SeatId,
+  Vec3
+} from "../../contracts";
+import type { SimCoreState } from "../../simulation";
+import {
+  clamp,
+  distXZ,
+  forwardFromYaw,
+  pointInAABBXZ,
+  resolveCircleAABBXZ,
+  rightFromYaw,
+  wrapAngle
+} from "../../simulation";
+
+export const PLAYER_RADIUS = 0.42;
+export const WALK_SPEED = 2.6;
+export const JOG_SPEED = 4.9;
+export const DOOR_INTERACT_RANGE = 2.6;
+
+/**
+ * Seat local offsets relative to jeep center (right-handed Y-up: +Z forward, +X left, -X right).
+ * Note: Indian right-hand drive jeep! Driver sits on the RIGHT side (-X), front passenger on LEFT (+X).
+ */
+export const JEEP_SEAT_OFFSETS: Record<SeatId, Vec3> = {
+  driver: { x: -0.46, y: 0.72, z: 0.1 },
+  front_passenger: { x: 0.46, y: 0.72, z: 0.1 },
+  rear_left: { x: 0.44, y: 0.78, z: -0.95 }
+};
+
+export const JEEP_DOOR_OFFSETS: Record<SeatId, Vec3> = {
+  driver: { x: -1.42, y: 0, z: 0.1 },
+  front_passenger: { x: 1.42, y: 0, z: 0.1 },
+  rear_left: { x: 1.42, y: 0, z: -1.05 }
+};
+
+export function localToWorld(origin: Vec3, yaw: number, local: Vec3): Vec3 {
+  const fwd = forwardFromYaw(yaw);
+  const right = rightFromYaw(yaw);
+  return {
+    x: origin.x + fwd.x * local.z - right.x * local.x,
+    y: origin.y + local.y,
+    z: origin.z + fwd.z * local.z - right.z * local.x
+  };
+}
+
+/**
+ * Hard simulation rule: children are ambient only.
+ * They can NEVER be damaged, targeted, locked, or injured — even if a barrier fails.
+ */
+export function isProtectedEntity(actor: ActorState): boolean {
+  return (
+    actor.protected ||
+    actor.ageGroup === "child" ||
+    actor.role === "child_sleeper" ||
+    actor.role === "child_bystander"
+  );
+}
+
+/**
+ * Enforces protected status BEFORE any damage is possible.
+ * Returns true if damage is allowed, false if blocked (and records a ChildProtectionBlocked event).
+ */
+export function guardDamageAllowed(
+  state: SimCoreState,
+  actor: ActorState,
+  source: "vehicle" | "firearm"
+): boolean {
+  if (isProtectedEntity(actor)) {
+    state.events.push({
+      type: "ChildProtectionBlocked",
+      entityId: actor.id,
+      reason: source
+    });
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Blocks movement into occupied protected bays (rails/bollards intercept unsafe movement).
+ */
+export function clampAgainstProtectedBays(
+  pos: Vec3,
+  radius: number,
+  bays: readonly ProtectedBay[],
+  onBlocked?: (bayId: string) => void
+): Vec3 {
+  let out = { ...pos };
+  for (const bay of bays) {
+    if (!bay.hasRail && !bay.hasChildren) continue;
+    const res = resolveCircleAABBXZ(out, radius, bay.bounds);
+    if (res.hit) {
+      out.x = res.x;
+      out.z = res.z;
+      onBlocked?.(bay.id);
+    }
+  }
+  return out;
+}
+
+export function getLeadActor(state: SimCoreState, lead: Lead): ActorState | undefined {
+  return state.actors.find((a) => a.id === `lead.${lead}`);
+}
+
+export function isLeadSeated(state: SimCoreState, lead: Lead): boolean {
+  return Object.values(state.jeep.seats).includes(lead);
+}
+
+export function seatAllParty(state: SimCoreState, lead: Lead, party: readonly Lead[]): void {
+  state.jeep.seats.driver = lead;
+  state.jeep.seats.front_passenger = party[0] ?? null;
+  state.jeep.seats.rear_left = party[1] ?? null;
+  state.playerOnFoot = false;
+  syncSeatedActors(state);
+}
+
+export function syncSeatedActors(state: SimCoreState): void {
+  const jeep = state.jeep;
+  const seatEntries = Object.entries(jeep.seats) as [SeatId, Lead | null][];
+  for (const [seatId, lead] of seatEntries) {
+    if (!lead) continue;
+    const actor = getLeadActor(state, lead);
+    if (!actor) continue;
+    actor.inVehicle = true;
+    actor.seat = seatId;
+    actor.pose = "sit";
+    actor.position = localToWorld(jeep.position, jeep.yaw, JEEP_SEAT_OFFSETS[seatId]);
+    actor.yaw = jeep.yaw;
+    // Passengers look into turns slightly
+    actor.gazeYaw = clamp(jeep.steerAngle * 0.45, -0.35, 0.35);
+    actor.gazePitch = jeep.braking ? 0.12 : 0;
+    if (seatId === "driver" && state.playerOnFoot === false) {
+      state.playerTransform = {
+        position: { ...jeep.position },
+        yaw: jeep.yaw
+      };
+    }
+  }
+}
+
+export function tryBoardJeep(state: SimCoreState): boolean {
+  if (!state.playerOnFoot) return false;
+  if (Math.abs(state.jeep.speed) > 1.2) return false;
+  const doorPos = localToWorld(state.jeep.position, state.jeep.yaw, JEEP_DOOR_OFFSETS.driver);
+  const distToJeep = Math.min(
+    distXZ(state.playerTransform.position, doorPos),
+    distXZ(state.playerTransform.position, state.jeep.position)
+  );
+  if (distToJeep > DOOR_INTERACT_RANGE + 1.2) return false;
+
+  // Reserve driver seat for active player lead and recover companions safely off-camera
+  const lead = state.playerLead;
+  state.jeep.seats.driver = lead;
+  const others: Lead[] = (["kabir", "meera", "raghu"] as Lead[]).filter((l) => l !== lead);
+  if (!state.jeep.seats.front_passenger || state.jeep.seats.front_passenger === lead) {
+    state.jeep.seats.front_passenger = others[0];
+  }
+  if (!state.jeep.seats.rear_left || state.jeep.seats.rear_left === lead) {
+    state.jeep.seats.rear_left = others[1];
+  }
+  state.playerOnFoot = false;
+  state.firearmEquipped = false; // Automatically stowed in vehicle
+  syncSeatedActors(state);
+  return true;
+}
+
+export function tryExitJeep(
+  state: SimCoreState,
+  colliders: readonly BuildingCollider[],
+  bays: readonly ProtectedBay[]
+): boolean {
+  if (state.playerOnFoot) return false;
+  if (Math.abs(state.jeep.speed) > 0.85) return false;
+
+  let exitPos = localToWorld(state.jeep.position, state.jeep.yaw, JEEP_DOOR_OFFSETS.driver);
+  exitPos = clampAgainstProtectedBays(exitPos, PLAYER_RADIUS, bays);
+  for (const c of colliders) {
+    const res = resolveCircleAABBXZ(exitPos, PLAYER_RADIUS, c.bounds);
+    if (res.hit) {
+      exitPos.x = res.x;
+      exitPos.z = res.z;
+    }
+  }
+  state.playerOnFoot = true;
+  state.playerTransform = {
+    position: { x: exitPos.x, y: 0, z: exitPos.z },
+    yaw: state.jeep.yaw
+  };
+  const actor = getLeadActor(state, state.playerLead);
+  if (actor) {
+    actor.inVehicle = false;
+    actor.seat = undefined;
+    actor.pose = "stand";
+    actor.position = { ...state.playerTransform.position };
+    actor.yaw = state.playerTransform.yaw;
+  }
+  return true;
+}
+
+export function stepActorsSystem(
+  state: SimCoreState,
+  input: InputState,
+  dt: number,
+  colliders: readonly BuildingCollider[],
+  bays: readonly ProtectedBay[]
+): void {
+  // Update breathing for all actors (slow, offset breathing for realistic sleepers)
+  for (const actor of state.actors) {
+    if (actor.injured) continue;
+    actor.breathPhase += dt * actor.breathRate * Math.PI * 2;
+  }
+
+  // On-foot player movement
+  if (state.playerOnFoot) {
+    const speed = input.jog ? JOG_SPEED : WALK_SPEED;
+    const fwd = forwardFromYaw(state.playerTransform.yaw);
+    const right = rightFromYaw(state.playerTransform.yaw);
+
+    // Move relative to player yaw (A/D turn smoothly when no camera drag, or strafe slightly)
+    const moveZ = input.moveForward;
+    const moveX = input.moveRight;
+    if (Math.abs(moveX) > 0.05 && Math.abs(moveZ) < 0.05) {
+      state.playerTransform.yaw = wrapAngle(state.playerTransform.yaw - moveX * dt * 2.4);
+    } else if (Math.abs(moveX) > 0.05) {
+      state.playerTransform.yaw = wrapAngle(state.playerTransform.yaw - moveX * dt * 1.9);
+    }
+
+    const vx = fwd.x * moveZ * speed + right.x * moveX * speed * 0.25;
+    const vz = fwd.z * moveZ * speed + right.z * moveX * speed * 0.25;
+
+    let nextPos: Vec3 = {
+      x: state.playerTransform.position.x + vx * dt,
+      y: 0,
+      z: state.playerTransform.position.z + vz * dt
+    };
+
+    // World bounds
+    nextPos.x = clamp(nextPos.x, -45, 195);
+    nextPos.z = clamp(nextPos.z, -125, 65);
+
+    // Solid building collisions
+    for (const c of colliders) {
+      const res = resolveCircleAABBXZ(nextPos, PLAYER_RADIUS, c.bounds);
+      if (res.hit) {
+        nextPos.x = res.x;
+        nextPos.z = res.z;
+      }
+    }
+
+    // Protected bay boundary enforcement (children cannot be entered/pushed)
+    nextPos = clampAgainstProtectedBays(nextPos, PLAYER_RADIUS, bays, (bayId) => {
+      const bay = bays.find((b) => b.id === bayId);
+      if (bay?.hasChildren && bay.childIds[0]) {
+        state.events.push({
+          type: "ChildProtectionBlocked",
+          entityId: bay.childIds[0],
+          reason: "boundary"
+        });
+      }
+    });
+
+    state.playerTransform.position = nextPos;
+    state.playerVelocity = { x: vx, y: 0, z: vz };
+
+    const leadActor = getLeadActor(state, state.playerLead);
+    if (leadActor) {
+      leadActor.inVehicle = false;
+      leadActor.position = { ...nextPos };
+      leadActor.yaw = state.playerTransform.yaw;
+      leadActor.velocity = { ...state.playerVelocity };
+      leadActor.pose = Math.hypot(vx, vz) > 0.25 ? (input.jog ? "jog" : "walk") : "stand";
+    }
+  } else {
+    state.playerVelocity = { x: 0, y: 0, z: 0 };
+    syncSeatedActors(state);
+  }
+
+  // Gentle ambient handcart porter walk near Naaz (stops if near player/jeep)
+  const porter = state.actors.find((a) => a.id === "ped.naaz_porter");
+  if (porter && !porter.injured) {
+    const distJeep = distXZ(porter.position, state.jeep.position);
+    if (distJeep < 4.5) {
+      // People have right of way & step aside
+      porter.pose = "stand";
+    } else {
+      porter.pose = "walk";
+      porter.position.x = -4.2 + Math.sin(porter.breathPhase * 0.14) * 1.4;
+      porter.yaw = Math.cos(porter.breathPhase * 0.14) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+    }
+  }
+}
+
+export function isPointInProtectedBay(pos: Vec3, bays: readonly ProtectedBay[]): boolean {
+  return bays.some((bay) => pointInAABBXZ(pos, bay.bounds, 0.35));
+}
