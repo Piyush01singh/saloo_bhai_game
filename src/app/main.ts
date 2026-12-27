@@ -393,14 +393,10 @@ function renderOverlay(
               <input type="checkbox" id="setBlur" ${meta.settings.motionBlur !== false ? "checked" : ""}>
             </div>
             <details class="reaction-settings">
-              <summary>Police chase audio</summary>
-              <label class="settings-row">Play when police join<input id="reactionToggle" type="checkbox"></label>
-              <div class="settings-row">
-                <input type="file" id="reactionFile" aria-label="Choose a local voice clip for this session" accept="audio/*">
-                <button id="reactionPreview" class="btn">Preview</button>
-              </div>
-              <div id="reactionStatus" role="status"></div>
-              <small>Choose a voice clip for this session · 2 MB max · first 8 seconds</small>
+              <summary>Chase &amp; scenario audio (6 slots)</summary>
+              <label class="settings-row">Enable local voice clips<input id="reactionMasterToggle" type="checkbox" checked></label>
+              <div id="scenarioAudioList" class="scenario-audio-list"></div>
+              <small>Separate local clips saved on this device · 2 MB max · first 8 seconds · fictional Kabir only</small>
             </details>
           </div>
           <div class="modal-actions">

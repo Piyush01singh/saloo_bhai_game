@@ -567,8 +567,15 @@ html, body, #app {
 }
 
 .reaction-settings { border-top: 1px solid var(--panel-border); padding-top: 10px; }
-.reaction-settings summary { cursor: pointer; color: var(--marigold); }
+.reaction-settings summary { cursor: pointer; color: var(--marigold); font-weight: 700; }
 .reaction-settings .settings-row { gap: 8px; margin: 8px 0; }
-.reaction-settings input[type=file] { width: 0; flex: 1; min-width: 0; }
-.reaction-settings small { color: #b5c2cb; }
+.scenario-audio-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; max-height: 210px; overflow-y: auto; padding-right: 4px; }
+.scenario-slot { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 7px 9px; }
+.scenario-slot-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 0.78rem; margin-bottom: 5px; }
+.scenario-slot-head small { color: #e2c68f; margin-left: 4px; }
+.sc-status { font-size: 0.7rem; color: #9db4c0; white-space: nowrap; }
+.scenario-slot-controls { display: flex; align-items: center; gap: 6px; }
+.scenario-slot-controls input[type=file] { width: 0; flex: 1; min-width: 0; font-size: 0.72rem; }
+.scenario-slot-controls .btn { padding: 4px 8px; font-size: 0.72rem; }
+.reaction-settings small { color: #b5c2cb; font-size: 0.7rem; }
 .reaction-settings button:disabled { opacity: .45; cursor: default; }
