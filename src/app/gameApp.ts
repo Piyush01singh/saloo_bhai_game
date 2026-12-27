@@ -32,6 +32,7 @@ import {
   createInitialWildlife,
   stepWorldSystem
 } from "../systems/world";
+import { StoryVoice } from "../presentation/storyVoice";
 import { ProceduralAudio } from "../presentation/audio";
 import { InputController } from "../presentation/input";
 import { NoorabadRenderer } from "../presentation/renderer";
@@ -84,10 +85,15 @@ export function createDefaultSettings(): SettingsDTO {
   };
 }
 
+function renderedStoryLine(scene: SceneDef | null, elapsed: number) {
+  return scene?.lines.find(line => elapsed >= line.startSec && elapsed < line.startSec + line.durationSec);
+}
+
 export class GameApp {
   readonly runner: MissionRunner;
   readonly clock = new FixedClock();
   readonly audio = new ProceduralAudio();
+  private storyVoice = new StoryVoice();
   readonly renderer = new NoorabadRenderer();
   readonly storage = new IndexedDbStorage();
   readonly assetCache = new LeaseAssetCache();
@@ -98,6 +104,7 @@ export class GameApp {
   settings: SettingsDTO = createDefaultSettings();
   cameraMode: CameraMode = "chase";
   inTitle = true;
+  menuSound = false;
   freeDrive = false;
   quickChase = false;
   activeScene: SceneDef | null = null;
@@ -133,6 +140,7 @@ export class GameApp {
     const savedSettings = await this.storage.loadSettings();
     if (savedSettings) {
       this.settings = { ...this.settings, ...savedSettings };
+      this.audio.setLevels(this.settings);
       this.syncQuality();
     }
     const savedCampaign = await this.storage.loadCampaign();
@@ -153,6 +161,7 @@ export class GameApp {
 
   updateSettings(partial: Partial<SettingsDTO>): void {
     this.settings = { ...this.settings, ...partial };
+    this.audio.setLevels(this.settings);
     if (partial.qualityTier || partial.adaptiveQuality !== undefined) this.syncQuality();
     else if (partial.reducedShake !== undefined) {
       const { tier, renderScale } = this.qualityManager.getState();
@@ -166,8 +175,16 @@ export class GameApp {
     const onVis = () => {
       const hidden = document.visibilityState === "hidden";
       this.clock.setSuspended(hidden);
-      this.audio.setPaused(hidden || this.clock.isPaused());
+      if (hidden) this.storyVoice.stop();
+      this.audio.setPaused(hidden || this.clock.isPaused() || (this.inTitle && !this.menuSound));
     };
+    const retrySound = () => {
+      if ((!this.inTitle || this.menuSound) && !this.clock.isPaused() && !document.hidden) this.audio.unlock();
+    };
+    for (const event of ["pointerdown", "keydown", "touchend"]) {
+      window.addEventListener(event, retrySound, true);
+      this.listeners.push(() => window.removeEventListener(event, retrySound, true));
+    }
     window.addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onVis);
     this.listeners.push(() => window.removeEventListener("resize", onResize));
@@ -263,10 +280,12 @@ export class GameApp {
       }
 
       const snap = this.createSnapshot();
-      this.renderer.setShot(this.activeScene, this.sceneElapsedSec);
+      const line = renderedStoryLine(this.activeScene, this.sceneElapsedSec);
+      this.storyVoice.update(snap.suspended || snap.paused ? undefined : line, this.settings);
+      this.renderer.setShot(this.activeScene, this.sceneElapsedSec, line?.speaker);
       renderedLastFrame = !this.inTitle && !snap.paused && !snap.suspended && !this.activeMinigame;
       if (renderedLastFrame) this.renderer.render(snap, this.clock.getAlpha());
-      this.audio.update(snap);
+      this.audio.update(snap, this.inTitle);
       this.callbacks.onSnapshot(snap, this.buildMeta());
       this.rafId = requestAnimationFrame(tick);
     };
@@ -398,9 +417,11 @@ export class GameApp {
     } else {
       if (tryExitJeep(this.state, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS)) {
         this.cameraMode = "foot";
+        this.audio.playLatch();
         this.callbacks.onToast("On foot · Enter / E near jeep to board");
       } else {
-        this.callbacks.onToast("Stop the jeep first to exit (Space = handbrake)");
+        this.callbacks.onToast(Math.abs(this.state.jeep.speed) > 1.2
+          ? "Stop the jeep first to exit (Space = handbrake)" : "Doors blocked · park in a more open spot");
       }
     }
   }
@@ -451,6 +472,7 @@ export class GameApp {
     }
     this.saveCheckpoint();
     this.beginCurrentStepEffects();
+    this.audio.playProjectorStart();
     this.callbacks.onToast(`${ch.title} started`);
   }
 
@@ -468,6 +490,7 @@ export class GameApp {
   showTitle(): void {
     this.leaveRun();
     this.inTitle = true;
+    this.menuSound = false;
     this.clock.setPaused(false);
     this.audio.setPaused(true);
   }
@@ -826,6 +849,7 @@ export class GameApp {
     this.assetCache.evictUnreferenced();
     this.listeners.forEach((fn) => fn());
     this.input?.dispose();
+    this.storyVoice.stop();
     this.audio.dispose();
     this.renderer.dispose();
   }

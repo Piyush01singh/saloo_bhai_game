@@ -62,6 +62,7 @@ function bootstrap(): void {
         </div>
       </div>
     </div>
+    <button class="btn" id="retryAudio" hidden>Enable sound</button>
     <div id="toast" class="toast-banner" style="display:none"></div>
     <div id="modalRoot"></div>
   `;
@@ -139,6 +140,7 @@ function bootstrap(): void {
   };
 
   const dialogue = new ChaseDialogue();
+  const retryAudio = document.getElementById("retryAudio")!;
   const app = new GameApp(viewport, {
     onSceneChange(scene, elapsed) {
       currentScene = scene;
@@ -146,6 +148,8 @@ function bootstrap(): void {
     },
     onToast: showToast,
     onSnapshot(snap, meta) {
+      const hideRetry = meta.inTitle || snap.paused || snap.suspended || app.audio.running || meta.settings.volumeMaster === 0;
+      if (retryAudio.hidden !== hideRetry) retryAudio.hidden = hideRetry;
       const hudDisp = meta.inTitle ? "none" : "flex";
       if (hudDisp !== cache.hudDisplay) { cache.hudDisplay = hudDisp; hud.style.display = hudDisp; }
 
@@ -267,7 +271,7 @@ function bootstrap(): void {
 
       // Cutscenes take priority over short, event-driven chase dialogue.
       const activeMg = app.getActiveMinigame();
-      const reaction = dialogue.update(snap, Boolean(meta.inTitle || meta.loading || currentScene || activeMg), meta.settings.volumeVoice);
+      const reaction = dialogue.update(snap, Boolean(meta.inTitle || meta.loading || currentScene || activeMg), meta.settings.volumeVoice * meta.settings.volumeMaster);
       const line = currentScene ? currentScene.lines.find(
         (l) => currentSceneElapsed >= l.startSec && currentSceneElapsed <= l.startSec + l.durationSec + 0.5
       ) : reaction;
@@ -302,6 +306,10 @@ function bootstrap(): void {
       fn();
     });
   };
+  clickBlur(retryAudio, () => {
+    app.audio.unlock();
+    app.audio.playLatch();
+  });
   clickBlur(equip, () => app.input?.triggerAction("firearmToggle"));
   clickBlur(fire, () => app.input?.triggerAction("firearmFire"));
   clickBlur(actionBtn, () => app.handleInteractAction());
@@ -353,12 +361,24 @@ function renderOverlay(
   }
 
   if (snap.paused) {
+    const volumes = [
+      ["volumeMaster", "Master volume"],
+      ["volumeAmbience", "Rain and road"],
+      ["volumeVoice", "Dialogue"]
+    ] as const;
     root.innerHTML = `
       <div class="overlay-backdrop">
         <div class="modal-card">
           <div class="title-kicker">Paused &amp; Settings</div>
           <div style="font-size:1.25rem; font-weight:700">${meta.chapterTitle}</div>
           <div class="settings-grid">
+            ${volumes.map(([id, label]) => `<label class="settings-row">${label}
+              <input type="range" min="0" max="100" id="${id}" value="${Math.round(meta.settings[id] * 100)}">
+            </label>`).join("")}
+            <label class="settings-row">Read story dialogue aloud
+              <input type="checkbox" id="storyVoice" ${meta.settings.storyVoice !== false ? "checked" : ""}>
+            </label>
+            <small>Uses installed Hindi or English voices when available. Private scenes stay subtitled.</small>
             <div class="settings-row">
               <span>Subtitles</span>
               <select id="setLang">
@@ -410,6 +430,12 @@ function renderOverlay(
         </div>
       </div>
     `;
+    for (const [id] of volumes) {
+      const slider = root.querySelector<HTMLInputElement>("#" + id)!;
+      slider.onchange = () => app.updateSettings({ [id]: slider.valueAsNumber / 100 });
+    }
+    root.querySelector("#storyVoice")?.addEventListener("change", e =>
+      app.updateSettings({ storyVoice: (e.target as HTMLInputElement).checked }));
     root.querySelector("#setLang")?.addEventListener("change", (e) => app.updateSettings({ subtitleLanguage: (e.target as HTMLSelectElement).value as "both" | "hi" | "en" }));
     root.querySelector("#setSize")?.addEventListener("change", (e) => app.updateSettings({ subtitleSize: (e.target as HTMLSelectElement).value as "small" | "medium" | "large" }));
     root.querySelector("#setQual")?.addEventListener("change", (e) => {

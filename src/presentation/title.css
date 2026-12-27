@@ -3,20 +3,20 @@
   background: linear-gradient(90deg,#020c10c9, #03111570 32%,transparent 68%),
     url("/naaz.webp") 55% 50% / cover no-repeat #091415;
   color: #fff1cd;
-  display: grid; align-items: safe center;
+  display: grid; align-items: safe center; isolation: isolate;
   padding: max(28px,6vh) 6vw;
 }
 .title-screen button { cursor: pointer; font: inherit; background: none; color: inherit; border: 0; }
 .title-screen button:disabled { cursor: default; opacity: .65; }
 .title-screen button:hover:enabled, .title-screen button:focus-visible { color: #ffd57b; }
 .title-screen button:focus-visible { outline: 2px solid #ffbc64; outline-offset: 4px; }
-.title-intro { width: min(41vw, 64vh, 590px); }
+.title-intro { width: min(49vw, 75vh, 700px); }
 .title-intro .timecode { display: flex; align-items: center; gap: 12px; font: 700 clamp(10px,1vw,15px) Consolas,monospace; letter-spacing: .18em; }
 .timecode i { width: .72em; height: .72em; border-radius: 50%; background: #fe4530; box-shadow: 0 0 12px #ff372b; }
 .title-intro h1 {
-  margin: .22em 0 .08em; white-space: nowrap; line-height: 1; font-weight: 400;
-  font-family: Impact, "Arial Black", sans-serif; font-size: min(10.1vw, 15.8vh, 145px);
-  letter-spacing: .005em; transform: skew(-6deg) scaleX(.91); transform-origin: left;
+  margin: .22em 0 .08em; white-space: nowrap; line-height: 1; font-weight: 900;
+  font-family: Impact, "Arial Black", sans-serif; font-size: min(8.7vw, 13.6vh, 128px);
+  letter-spacing: -.055em; transform: skew(-6deg) scaleX(.91); transform-origin: left;
   text-shadow: 1px 3px #bc3022, 2px 6px #72150c, 4px 8px 15px #190602;
 }
 .subtitle-logo { display: flex; align-items: center; gap: 1em; color: #ffb347; font-size: clamp(14px, min(2vw,3vh),28px); }
@@ -29,7 +29,7 @@
 .title-screen .quick-chase { font-weight: 800; border-radius: 4px; background: #1d3557; color: #fff1cd; border: 2px solid #ff574a; padding: .82em 1.55em; font-size: clamp(15px,1.25vw,19px); }
 .title-screen .quick-chase:hover:enabled, .title-screen .quick-chase:focus-visible { background: #274a7a; color: #ffffff; border-color: #ff8c7a; }
 .play-story span { margin-right: .65em; font-size: .85em; }
-.title-links { margin-top: 1em; display: flex; gap: 1em; font-weight: 600; align-items: center; }
+.title-links { margin-top: .35em; display: flex; flex-wrap: wrap; gap: 0 1em; font-weight: 600; align-items: center; }
 .title-links b { color: #ffc460; }
 .title-links button, #titleBack { padding: 12px 0; }
 .title-panel { width: min(470px,86vw); background: #061112ed; padding: 20px 32px; border-left: 3px solid #ffaa39; }
@@ -38,17 +38,51 @@
 .title-panel small { display: block; margin-top: .3em; }
 .title-panel b, .title-panel dt { color: #ffbf66; font-size: .9em; }
 .title-panel dl { display: grid; grid-template-columns: 1fr 1.75fr; gap: 14px; }
-@media (max-aspect-ratio: 1/1) {
-  .title-screen { background: linear-gradient(0deg,#041013 40%,transparent 75%),url("/naaz.webp") 85% top / auto 57% no-repeat #041013; align-items: end; }
-  .title-intro { width: 100%; }
-  .title-intro h1 { font-size: min(20vw,11vh); }
-  .title-screen p { margin: 1.1em 0; }
+.title-screen:has(.title-panel:not([hidden])) .tribute { display: none; }
+.title-panel a { color: #ffd163; }
+.title-screen #menuSound {
+  margin-top: 16px; font-size: .88rem; font-weight: 600; padding: 7px 0;
+  color: #ffce85; text-shadow: 0 1px 3px black;
 }
-@media(max-height:540px) {
+.tribute {
+  position: absolute; right: 7vw; bottom: 9vh;
+  width: min(30vw, 51vh, 406px); padding: 5px;
+  background: #14100b; border: 1px solid #ffce8788;
+  box-shadow: 0 15px 60px #000b, 0 0 30px #f7783514;
+}
+.tribute img { display: block; object-fit: cover; width: 100%; height: auto; }
+.tribute figcaption {
+  position: absolute; inset: auto 5px 5px; padding: 25% 6% 6%;
+  background: linear-gradient(transparent, #070908f5 86%); color: #fff1cd;
+  font: italic 700 clamp(20px, 2.4vw, 36px) Georgia, serif;
+}
+.tribute small {
+  display: block; margin-bottom: .6em; color: #ffbd57;
+  font: 700 10px system-ui; text-transform: uppercase; letter-spacing: .25em;
+}
+@media (max-aspect-ratio: 1/1) {
+  .title-screen {
+    background: linear-gradient(0deg,#041013 40%,transparent 75%),url("/naaz.webp") 85% top / auto 57% no-repeat #041013;
+    padding: 4vh 6vw; align-content: safe end; gap: 3vh;
+  }
+  .title-screen p { margin: 1.1em 0; }
+  .tribute { position: relative; right: auto; bottom: auto; width: min(37vw, 30vh); justify-self: end; }
+  .tribute figcaption { font-size: clamp(14px, 3.7vw, 21px); }
+  .tribute small { font-size: 8px; }
+  .title-intro { width: 100%; }
+  .title-intro h1 { font-size: min(16vw, 10vh); }
+  .title-links { gap: .6em; font-size: .88rem; }
+  .title-actions { gap: 8px; }
+  .title-screen .play-story, .title-screen .quick-chase { padding-inline: 1em; }
+  .title-screen:has(.title-panel:not([hidden])) { align-content: safe center; }
+}
+@media (max-height: 540px) and (min-aspect-ratio: 1/1) {
   .title-screen { padding: 15px 5vw; }
-  .title-intro { width: 49vw; }
-  .title-intro h1 { font-size: min(11vw,18vh); }
   .title-screen p { margin: .8em 0; font-size: 14px; }
-  .title-links { margin-top: .35em; font-size: 14px; }
+  .title-links { font-size: 14px; }
   .title-panel button[data-ch] { padding: 6px 0; }
+  .title-intro { width: 55vw; }
+  .title-screen #menuSound { margin-top: .25em; }
+  .title-screen .play-story, .title-screen .quick-chase { padding: .65em 1em; }
+  .title-panel { position: relative; }
 }

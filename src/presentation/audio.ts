@@ -1,4 +1,4 @@
-import type { AudioPort, SimulationSnapshot } from "../contracts";
+import type { AudioPort, SettingsDTO, SimulationSnapshot } from "../contracts";
 
 /**
  * Procedural Web Audio synthesizer — keeps audio completely offline (zero large downloads),
@@ -10,12 +10,40 @@ export class ProceduralAudio implements AudioPort {
   private rainGain: GainNode | null = null;
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
+  private ambience: GainNode | null = null;
+  private tyres: GainNode | null = null;
+  private siren: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private noise: AudioBuffer | null = null;
+  private lastStep = 0;
+  private masterLevel = 0.7;
+  private ambienceLevel = 0.6;
   private unlocked = false;
   private paused = false;
   private disposed = false;
 
+  get running(): boolean { return this.ctx?.state === "running"; }
+
+  setLevels(settings: Pick<SettingsDTO, "volumeMaster" | "volumeAmbience">): void {
+    this.masterLevel = Math.min(1, Math.max(0, settings.volumeMaster));
+    this.ambienceLevel = Math.min(1, Math.max(0, settings.volumeAmbience));
+    if (!this.ctx) return;
+    if (this.masterGain && (this.paused || !this.masterLevel)) {
+      this.masterGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    } else {
+      this.masterGain?.gain.setTargetAtTime(this.masterLevel, this.ctx.currentTime, 0.02);
+    }
+    this.ambience?.gain.setTargetAtTime(this.ambienceLevel, this.ctx.currentTime, 0.02);
+  }
+
+  // Call directly from a gesture. A graph may exist while its context is interrupted.
   unlock(): void {
-    if (this.unlocked || this.disposed) return;
+    if (this.disposed) return;
+    if (this.ctx && this.ctx.state !== "closed") {
+      if (!this.paused && !this.running) void this.ctx.resume().catch(() => undefined);
+      return;
+    }
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
@@ -23,8 +51,15 @@ export class ProceduralAudio implements AudioPort {
       this.ctx = ctx;
 
       const master = ctx.createGain();
-      master.gain.value = 0.35;
-      master.connect(ctx.destination);
+      master.gain.value = this.paused ? 0 : this.masterLevel;
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -9;
+      limiter.knee.value = 5;
+      limiter.ratio.value = 12;
+      master.connect(limiter).connect(ctx.destination);
+      this.ambience = ctx.createGain();
+      this.ambience.gain.value = this.ambienceLevel;
+      this.ambience.connect(master);
       this.masterGain = master;
 
       // Rain bed (filtered white noise)
@@ -34,6 +69,7 @@ export class ProceduralAudio implements AudioPort {
       for (let i = 0; i < bufSize; i++) {
         data[i] = (Math.random() * 2 - 1) * 0.6;
       }
+      this.noise = buf;
       const rainSrc = ctx.createBufferSource();
       rainSrc.buffer = buf;
       rainSrc.loop = true;
@@ -47,17 +83,31 @@ export class ProceduralAudio implements AudioPort {
       rainGain.gain.value = 0.0;
       rainSrc.connect(rainFilter);
       rainFilter.connect(rainGain);
-      rainGain.connect(master);
+      rainGain.connect(this.ambience);
       rainSrc.start();
       this.rainGain = rainGain;
 
-      // Soft jeep engine purr
+      const road = ctx.createBiquadFilter();
+      road.type = "lowpass";
+      road.frequency.value = 670;
+      this.tyres = ctx.createGain();
+      this.tyres.gain.value = 0;
+      rainSrc.connect(road).connect(this.tyres).connect(this.ambience);
+
+      this.siren = ctx.createOscillator();
+      this.sirenGain = ctx.createGain();
+      this.sirenGain.gain.value = 0;
+      this.siren.connect(this.sirenGain).connect(master);
+      this.siren.start();
+
+      // Firing pulses plus harmonics that survive small phone speakers.
       const osc = ctx.createOscillator();
       osc.type = "sawtooth";
       osc.frequency.value = 54;
       const engFilter = ctx.createBiquadFilter();
       engFilter.type = "lowpass";
-      engFilter.frequency.value = 190;
+      engFilter.frequency.value = 360;
+      this.engineFilter = engFilter;
       const engGain = ctx.createGain();
       engGain.gain.value = 0.0;
       osc.connect(engFilter);
@@ -68,38 +118,73 @@ export class ProceduralAudio implements AudioPort {
       this.engineGain = engGain;
 
       this.unlocked = true;
+      if (!this.paused && ctx.state !== "running") void ctx.resume().catch(() => undefined);
     } catch {
-      // Ignore if audio API blocked
+      void this.ctx?.close().catch(() => undefined);
+      this.ctx = null;
+      this.unlocked = false;
     }
   }
 
   setPaused(paused: boolean): void {
     this.paused = paused;
     if (!this.ctx || !this.masterGain) return;
-    const target = paused ? 0 : 0.35;
-    this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.05);
-    if (paused && this.ctx.state === "running") {
-      this.ctx.suspend().catch(() => undefined);
-    } else if (!paused && this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => undefined);
+    const ctx = this.ctx;
+    if (paused || !this.masterLevel) this.masterGain.gain.setValueAtTime(0, ctx.currentTime);
+    else this.masterGain.gain.setTargetAtTime(this.masterLevel, ctx.currentTime, 0.03);
+    if (paused) {
+      void ctx.suspend().catch(() => undefined);
+    } else {
+      // Also queue resume if suspend() is still pending during a fast toggle.
+      void ctx.resume().catch(() => undefined);
     }
   }
 
-  update(snapshot: SimulationSnapshot): void {
+  update(snapshot: SimulationSnapshot, menu = false): void {
     if (!this.unlocked || !this.ctx || this.paused) return;
     const now = this.ctx.currentTime;
-    if (this.rainGain) {
-      this.rainGain.gain.setTargetAtTime(snapshot.rainIntensity * 0.14, now, 0.2);
+    const jeep = snapshot.jeep;
+    const driving = !menu && !snapshot.playerOnFoot && jeep.starterReady;
+    const speed = driving ? Math.min(1, Math.abs(jeep.speed) / 16.5) : 0;
+    this.rainGain?.gain.setTargetAtTime(0.065 + snapshot.rainIntensity * 0.34, now, 0.2);
+    this.tyres?.gain.setTargetAtTime(speed * (0.33 + snapshot.rainIntensity * 0.24), now, 0.1);
+    this.engineOsc?.frequency.setTargetAtTime(43 + jeep.engineRpm * 0.024, now, 0.06);
+    this.engineFilter?.frequency.setTargetAtTime(280 + 480 * jeep.throttle + speed * 180, now, 0.08);
+    this.engineGain?.gain.setTargetAtTime(driving ? 0.13 + speed * 0.06 + jeep.throttle * 0.07 : 0, now, 0.09);
+
+    let distance = Infinity;
+    if (!menu && snapshot.pursuit.active) {
+      const player = snapshot.playerTransform.position;
+      for (const unit of snapshot.pursuit.units) {
+        if (!unit.active || unit.kind !== "jeep") continue;
+        distance = Math.min(distance, Math.hypot(player.x - unit.position.x, player.z - unit.position.z));
+      }
     }
-    if (this.engineOsc && this.engineGain) {
-      const running = snapshot.jeep.starterReady && !snapshot.playerOnFoot;
-      this.engineOsc.frequency.setTargetAtTime(
-        48 + (snapshot.jeep.engineRpm / 3200) * 65,
-        now,
-        0.08
-      );
-      this.engineGain.gain.setTargetAtTime(running ? 0.075 + Math.abs(snapshot.jeep.speed) * 0.006 : 0.015, now, 0.12);
+    this.siren?.frequency.setTargetAtTime(800 + 230 * Math.sin(now * 5), now, 0.04);
+    this.sirenGain?.gain.setTargetAtTime(0.12 / (1 + distance / 17), now, 0.15);
+
+    if (menu || !snapshot.playerOnFoot) return;
+    const pace = Math.hypot(snapshot.playerVelocity.x, snapshot.playerVelocity.z);
+    if (pace > 0.35 && snapshot.activeTimeSec - this.lastStep > Math.max(0.24, 0.85 / pace)) {
+      this.lastStep = snapshot.activeTimeSec;
+      this.footstep(snapshot.rainIntensity);
     }
+  }
+
+  private footstep(wet: number): void {
+    if (!this.ctx || !this.noise || !this.masterGain) return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    const heel = ctx.createBufferSource();
+    heel.buffer = this.noise;
+    const surface = ctx.createBiquadFilter();
+    surface.type = "lowpass";
+    surface.frequency.value = 850 + wet * 1600;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.6, now);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 0.14 + wet * 0.07);
+    heel.connect(surface).connect(env).connect(this.masterGain);
+    heel.start(now, Math.random(), 0.24);
+    this.tone(95 + Math.random() * 18, 0.1, "sine", 0.21);
   }
 
   private tone(freq: number, dur: number, type: OscillatorType = "triangle", gainAmt = 0.22): void {
@@ -161,7 +246,7 @@ export class ProceduralAudio implements AudioPort {
   dispose(): void {
     this.disposed = true;
     try {
-      this.ctx?.close();
+      void this.ctx?.close().catch(() => undefined);
     } catch {
       // ignore
     }

@@ -65,3 +65,11 @@ Before claiming final visual/mobile release readiness:
 1. Run the rainy pharmacy approach at **20 km/h** in rear chase view on a mid-range phone (lowest tier) and desktop with 5 fresh viewers describing the sleeping men, women, children, and seated bystanders.
 2. Confirm zero child hits, target locks, injuries, or pursuit incidents when attempting forced vehicle overlap or aim at every protected bay.
 3. Profile 10-minute rainy loop (including crossings & combined police+ranger pursuit) and record p95 frame time, memory peak, and thermal behavior per device.
+
+## Sound and graphics
+
+Select **Preview sound** to test the rain and latch effect on the menu. Starting a chapter, Free Drive or Quick Chase also starts sound. If the browser interrupts playback, select **Enable sound** or interact with the game again. Press **Esc** to adjust master volume, rain and road noise, dialogue level and story narration. Settings are saved on the current device when browser storage is available.
+
+Story narration uses an installed local Hindi or English voice when available. Bilingual mode prefers Hindi. Private scenes and non-speaking film captions stay subtitled. Chase reactions use optional local recordings configured in the pause menu. The game bundles no actor voice recordings.
+
+The three leads stream first, followed by two shared street models. Low quality reduces draw distance, reflections and shadows while retaining the same cast. A failed model request falls back to the older rig and then the procedural character. See [asset credits and rebuild instructions](CREDITS.md).

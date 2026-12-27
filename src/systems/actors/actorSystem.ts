@@ -15,6 +15,7 @@ import {
   pointInAABBXZ,
   resolveCircleAABBXZ,
   rightFromYaw,
+  segmentIntersectsAABB,
   wrapAngle
 } from "../../simulation";
 import { FOOTPATH_WALKER_SPECS } from "../world/noorabad";
@@ -35,9 +36,9 @@ export const JEEP_SEAT_OFFSETS: Record<SeatId, Vec3> = {
 };
 
 export const JEEP_DOOR_OFFSETS: Record<SeatId, Vec3> = {
-  driver: { x: -1.42, y: 0, z: 0.1 },
-  front_passenger: { x: 1.42, y: 0, z: 0.1 },
-  rear_left: { x: 1.42, y: 0, z: -1.05 }
+  driver: { x: -1.72, y: 0, z: 0.1 },
+  front_passenger: { x: 1.72, y: 0, z: 0.1 },
+  rear_left: { x: 1.72, y: 0, z: -1.05 }
 };
 
 export function localToWorld(origin: Vec3, yaw: number, local: Vec3): Vec3 {
@@ -176,6 +177,35 @@ export function tryBoardJeep(state: SimCoreState): boolean {
   return true;
 }
 
+// Local bounds include the mirrors, wheel arches, bumpers and rear spare.
+// Transforming the player into jeep space keeps the corners rounded at any yaw.
+const JEEP_BODY = { minX: -1.19, maxX: 1.19, minZ: -2.2, maxZ: 2.13, minY: 0, maxY: 2.1 };
+
+function jeepSpace(pos: Vec3, jeep: SimCoreState["jeep"]): Vec3 {
+  const dx = pos.x - jeep.position.x, dz = pos.z - jeep.position.z;
+  const c = Math.cos(jeep.yaw), s = Math.sin(jeep.yaw);
+  return { x: dx * c - dz * s, y: pos.y - jeep.position.y, z: dx * s + dz * c };
+}
+
+export function jeepObstructsView(from: Vec3, to: Vec3, jeep: SimCoreState["jeep"]): boolean {
+  return segmentIntersectsAABB(jeepSpace(from, jeep), jeepSpace(to, jeep), JEEP_BODY) !== null;
+}
+
+function clearJeep(pos: Vec3, jeep: SimCoreState["jeep"]): Vec3 {
+  const local = jeepSpace(pos, jeep);
+  const contact = resolveCircleAABBXZ(local, PLAYER_RADIUS + 0.06, JEEP_BODY);
+  if (!contact.hit) return pos;
+  const point = localToWorld(jeep.position, jeep.yaw, { x: contact.x, y: 0, z: contact.z });
+  return { ...point, y: pos.y };
+}
+
+function clearOfWorld(pos: Vec3, colliders: readonly BuildingCollider[], bays: readonly ProtectedBay[]): boolean {
+  const radius = PLAYER_RADIUS - 1e-6;
+  return pos.x >= -45 && pos.x <= 195 && pos.z >= -125 && pos.z <= 65 &&
+    !colliders.some(c => resolveCircleAABBXZ(pos, radius, c.bounds).hit) &&
+    !bays.some(b => (b.hasRail || b.hasChildren) && resolveCircleAABBXZ(pos, radius, b.bounds).hit);
+}
+
 export function tryExitJeep(
   state: SimCoreState,
   colliders: readonly BuildingCollider[],
@@ -184,15 +214,11 @@ export function tryExitJeep(
   if (state.playerOnFoot) return false;
   if (Math.abs(state.jeep.speed) > 1.2) return false;
 
-  let exitPos = localToWorld(state.jeep.position, state.jeep.yaw, JEEP_DOOR_OFFSETS.driver);
-  exitPos = clampAgainstProtectedBays(exitPos, PLAYER_RADIUS, bays);
-  for (const c of colliders) {
-    const res = resolveCircleAABBXZ(exitPos, PLAYER_RADIUS, c.bounds);
-    if (res.hit) {
-      exitPos.x = res.x;
-      exitPos.z = res.z;
-    }
-  }
+  // Leave the seat occupied when both sides are obstructed.
+  const exitPos = Object.values(JEEP_DOOR_OFFSETS)
+    .map(offset => localToWorld(state.jeep.position, state.jeep.yaw, offset))
+    .find(pos => clearOfWorld(pos, colliders, bays));
+  if (!exitPos) return false;
   state.jeep.speed = 0;
   state.jeep.handbrake = 1;
   state.jeep.seats.driver = null;
@@ -274,8 +300,15 @@ export function stepActorsSystem(
       }
     });
 
+    const previous = state.playerTransform.position;
+    const resolved = clearJeep(nextPos, state.jeep);
+    // A tight gap cannot push a player through a wall or a protected rail.
+    nextPos = resolved !== nextPos && !clearOfWorld(resolved, colliders, bays) ? previous : resolved;
     state.playerTransform.position = nextPos;
-    state.playerVelocity = { x: vx, y: 0, z: vz };
+    const distance = distXZ(previous, nextPos);
+    const actualSpeed = dt > 0 ? Math.min(speed * 1.1, distance / dt) : 0;
+    const scale = distance > 0 ? actualSpeed / distance : 0;
+    state.playerVelocity = { x: (nextPos.x - previous.x) * scale, y: 0, z: (nextPos.z - previous.z) * scale };
 
     const leadActor = getLeadActor(state, state.playerLead);
     if (leadActor) {
@@ -283,7 +316,7 @@ export function stepActorsSystem(
       leadActor.position = { ...nextPos };
       leadActor.yaw = state.playerTransform.yaw;
       leadActor.velocity = { ...state.playerVelocity };
-      leadActor.pose = Math.hypot(vx, vz) > 0.25 ? (input.jog ? "jog" : "walk") : "stand";
+      leadActor.pose = actualSpeed > 0.25 ? (input.jog ? "jog" : "walk") : "stand";
     }
   } else {
     state.playerVelocity = { x: 0, y: 0, z: 0 };

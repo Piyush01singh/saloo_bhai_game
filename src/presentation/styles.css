@@ -579,3 +579,5 @@ html, body, #app {
 .scenario-slot-controls .btn { padding: 4px 8px; font-size: 0.72rem; }
 .reaction-settings small { color: #b5c2cb; font-size: 0.7rem; }
 .reaction-settings button:disabled { opacity: .45; cursor: default; }
+#retryAudio { position: fixed; z-index: 24; bottom: 22%; left: 50%; transform: translateX(-50%); }
+.settings-row input[type=range] { accent-color: var(--marigold); width: 45%; }

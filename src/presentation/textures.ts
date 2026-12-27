@@ -95,7 +95,7 @@ export function createPlateTexture(plateText = "NB 04 2711", chippedCorner = tru
   return tex;
 }
 
-export function createWetAsphaltTexture(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+export function createWetAsphaltTexture(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; normalMap: THREE.DataTexture } {
   const size = 512;
   const mapCanvas = document.createElement("canvas");
   mapCanvas.width = size;
@@ -158,17 +158,39 @@ export function createWetAsphaltTexture(): { map: THREE.CanvasTexture; roughness
     rctx.fill();
   }
 
+  // Shared grain for stone colour, normal variation and patchy water gloss.
+  const pixels = mctx.getImageData(0, 0, size, size);
+  const rough = rctx.getImageData(0, 0, size, size);
+  const normals = new Uint8Array(size * size * 4);
+  for (let i = 0; i < normals.length; i += 4) {
+    const grain = rand() - 0.5;
+    const relief = rough.data[i + 1] / 122;
+    for (let channel = 0; channel < 3; channel++) pixels.data[i + channel] += grain * 37;
+    rough.data[i + 1] += grain * 75 + 20;
+    normals[i] = 128 + grain * relief * 72;
+    normals[i + 1] = 128 + (rand() - 0.5) * relief * 72;
+    normals[i + 2] = normals[i + 3] = 255;
+  }
+  mctx.putImageData(pixels, 0, 0);
+  rctx.putImageData(rough, 0, 0);
+  const normalMap = new THREE.DataTexture(normals, size, size);
+  normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.generateMipmaps = true;
+  normalMap.flipY = true;
+  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.needsUpdate = true;
+
   const map = new THREE.CanvasTexture(mapCanvas);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(2, 8);
   map.anisotropy = 4;
   map.colorSpace = THREE.SRGBColorSpace;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
   roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(2, 8);
+  roughnessMap.anisotropy = normalMap.anisotropy = 4;
 
-  return { map, roughnessMap };
+  return { map, roughnessMap, normalMap };
 }
 
 export function createBrickTexture(): THREE.CanvasTexture {
