@@ -3,13 +3,16 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { ActorState } from "../contracts";
 
-export type CastModelKey = "man" | "woman" | "older";
+export type CastModelKey = "man" | "woman" | "older" | "kabir_hero";
 
-const MODEL_URLS: Record<CastModelKey, string> = {
+const MODEL_URLS: Record<Exclude<CastModelKey, "kabir_hero">, string> = {
   man: "./models/man-in-polo-shirt.glb",
   woman: "./models/woman-in-denim-jacket.glb",
   older: "./models/older-man-in-cardigan.glb"
 };
+
+// Independent lazy-loaded CC0 hero model for original fictional Kabir (Grab3D, optimized 18k tris / 1.22 MB)
+const HERO_KABIR_URL = "./models/kabir-hero.glb";
 
 export interface SeatedIkTargets {
   wheelLeftWorld?: THREE.Vector3;
@@ -27,6 +30,7 @@ interface SavedTransform {
 export interface GltfHumanRig {
   isGltf: true;
   actorId: string;
+  modelKey: CastModelKey;
   root: THREE.Group;
   modelRoot: THREE.Object3D;
   mixer: THREE.AnimationMixer;
@@ -55,11 +59,11 @@ export interface GltfHumanRig {
   lastTimeSec: number;
 }
 
-export function selectCastModelForActor(actor: ActorState): CastModelKey | null {
+export function selectCastModelForActor(actor: ActorState, allowHeroKabir = false): CastModelKey | null {
   // Keep sleeping figures & protected children on dedicated horizontal razai/mat rigs
   // so every grounded sleep pose & child proportion stays faithful without clipping.
   if (actor.pose === "sleep" || actor.ageGroup === "child") return null;
-  if (actor.id === "lead.kabir") return "man";
+  if (actor.id === "lead.kabir") return allowHeroKabir ? "kabir_hero" : "man";
   if (actor.id === "lead.meera") return "woman";
   if (actor.id === "lead.raghu") return "older";
   if (actor.gender === "woman") return "woman";
@@ -183,10 +187,15 @@ export class GltfCastLibrary {
   private loader = new GLTFLoader();
   private cache = new Map<CastModelKey, GLTF>();
   private loadingPromise: Promise<void> | null = null;
+  private heroKabirPromise: Promise<boolean> | null = null;
   private ready = false;
 
   isReady(): boolean {
     return this.ready;
+  }
+
+  hasHeroKabir(): boolean {
+    return this.cache.has("kabir_hero");
   }
 
   hasModel(key: CastModelKey): boolean {
@@ -196,7 +205,7 @@ export class GltfCastLibrary {
   preload(): Promise<void> {
     if (this.loadingPromise) return this.loadingPromise;
     this.loadingPromise = Promise.all(
-      (Object.keys(MODEL_URLS) as CastModelKey[]).map(async (key) => {
+      (Object.keys(MODEL_URLS) as Exclude<CastModelKey, "kabir_hero">[]).map(async (key) => {
         try {
           const gltf = await this.loader.loadAsync(MODEL_URLS[key]);
           gltf.scene.traverse((obj) => {
@@ -218,8 +227,33 @@ export class GltfCastLibrary {
     return this.loadingPromise;
   }
 
-  instantiate(actor: ActorState): GltfHumanRig | null {
-    const key = selectCastModelForActor(actor);
+  /**
+   * Independently lazy-loads the CC0 high-detail Kabir hero rig after initial frame/cast load.
+   * Never blocks startup or low-tier hardware.
+   */
+  preloadHeroKabir(): Promise<boolean> {
+    if (this.cache.has("kabir_hero")) return Promise.resolve(true);
+    if (this.heroKabirPromise) return this.heroKabirPromise;
+    this.heroKabirPromise = this.loader
+      .loadAsync(HERO_KABIR_URL)
+      .then((gltf) => {
+        gltf.scene.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh;
+            mesh.frustumCulled = false;
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+          }
+        });
+        this.cache.set("kabir_hero", gltf);
+        return true;
+      })
+      .catch(() => false);
+    return this.heroKabirPromise;
+  }
+
+  instantiate(actor: ActorState, allowHeroKabir = false): GltfHumanRig | null {
+    const key = selectCastModelForActor(actor, allowHeroKabir && this.cache.has("kabir_hero"));
     if (!key) return null;
     const gltf = this.cache.get(key);
     if (!gltf) return null;
@@ -228,34 +262,58 @@ export class GltfCastLibrary {
     root.name = `actor-gltf:${actor.id}`;
 
     const cloned = SkeletonUtils.clone(gltf.scene);
-    const box = new THREE.Box3().setFromObject(cloned);
-    const rawHeight = Math.max(0.5, box.max.y - box.min.y);
+    const isHeroKabir = key === "kabir_hero";
     const targetHeight = actor.height || 1.72;
-    const scale = targetHeight / rawHeight;
+    let scale = 1;
+    let minY = 0;
+    if (isHeroKabir) {
+      // Grab3D rig stores bone translations in cm under a 0.01 Armature node;
+      // its true skinned standing height is 1.78 m with soles grounded at y = 0.
+      scale = targetHeight / 1.78;
+      minY = 0;
+    } else {
+      const box = new THREE.Box3().setFromObject(cloned);
+      const rawHeight = Math.max(0.5, box.max.y - box.min.y);
+      scale = targetHeight / rawHeight;
+      minY = box.min.y;
+    }
     cloned.scale.setScalar(scale);
     // Ground soles accurately at y = 0
-    cloned.position.y = -box.min.y * scale;
+    cloned.position.y = -minY * scale;
     root.add(cloned);
 
     const bones: GltfHumanRig["bones"] = {};
     const restPose = new Map<THREE.Object3D, SavedTransform>();
     const isExtra = actor.role !== "lead";
+
     cloned.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.frustumCulled = false;
         mesh.castShadow = actor.role === "lead";
-        mesh.receiveShadow = true;
+        // Avoid low-res shadow-map self-shadowing triangle acne on the decimated hero scan
+        mesh.receiveShadow = !isHeroKabir;
 
-        // Material adjustments (Phase 15): lift hero cast face/clothing readability with ZERO extra lights,
-        // and vary pedestrian/extra clothing colors so extras do not look like identical cloned green shirts!
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const updatedMats = mats.map((orig) => {
           if (!(orig as THREE.MeshStandardMaterial).isMeshStandardMaterial) return orig;
           const m = (orig as THREE.MeshStandardMaterial).clone();
           const mName = m.name || "";
-          if (mName.startsWith("Face_") || mName.startsWith("Skin_")) {
-            // Subtle texture- and tint-preserving ambient skin lift so faces read clearly without washing out
+          if (isHeroKabir) {
+            // Preserve authentic Grab3D scanned PBR basecolor, normal, metallic & roughness maps!
+            // Keep emissive lift gentle & soften decimated normal scale so skin/clothing shade smoothly at night.
+            if (m.map) {
+              m.emissiveMap = m.map;
+            }
+            if (m.normalMap) {
+              m.normalScale.set(0.4, 0.4);
+            }
+            m.flatShading = false;
+            m.emissive.setHex(0xffffff);
+            m.emissiveIntensity = 0.22;
+            m.roughness = Math.min(m.roughness, 0.85);
+            m.metalness = Math.min(m.metalness, 0.04);
+          } else if (mName.startsWith("Face_") || mName.startsWith("Skin_")) {
             if (m.map) {
               m.emissiveMap = m.map;
             }
@@ -288,38 +346,48 @@ export class GltfCastLibrary {
         mesh.material = Array.isArray(mesh.material) ? updatedMats : updatedMats[0];
       }
       const n = obj.name;
-      if (
-        n === "Hips" || n === "Spine" || n === "Chest" || n === "Neck" || n === "Head" ||
+      // Support BOTH Vinish bone hierarchy and Mixamo/Grab3D bone hierarchy
+      const isTracked =
+        n === "Hips" || n === "Spine" || n === "Spine01" || n === "Spine02" || n === "Chest" ||
+        n === "Neck" || n === "neck" || n === "Head" ||
         n.startsWith("UpperArm_") || n.startsWith("LowerArm_") || n.startsWith("Hand_") ||
-        n.startsWith("UpperLeg_") || n.startsWith("LowerLeg_") || n.startsWith("Foot_")
-      ) {
+        n.startsWith("UpperLeg_") || n.startsWith("LowerLeg_") || n.startsWith("Foot_") ||
+        n === "LeftShoulder" || n === "RightShoulder" ||
+        n === "LeftArm" || n === "LeftForeArm" || n === "LeftHand" ||
+        n === "RightArm" || n === "RightForeArm" || n === "RightHand" ||
+        n === "LeftUpLeg" || n === "LeftLeg" || n === "LeftFoot" ||
+        n === "RightUpLeg" || n === "RightLeg" || n === "RightFoot";
+      if (isTracked) {
         restPose.set(obj, { pos: obj.position.clone(), quat: obj.quaternion.clone() });
       }
       if (n === "Hips") bones.hips = obj;
-      else if (n === "Spine") bones.spine = obj;
+      else if (n === "Spine" || n === "Spine01") bones.spine ??= obj;
       else if (n === "Head") bones.head = obj;
-      else if (n === "UpperArm_L") bones.upperArmL = obj;
-      else if (n === "LowerArm_L") bones.lowerArmL = obj;
-      else if (n === "Hand_L") bones.handL = obj;
-      else if (n === "UpperArm_R") bones.upperArmR = obj;
-      else if (n === "LowerArm_R") bones.lowerArmR = obj;
-      else if (n === "Hand_R") bones.handR = obj;
-      else if (n === "UpperLeg_L") bones.upperLegL = obj;
-      else if (n === "LowerLeg_L") bones.lowerLegL = obj;
-      else if (n === "Foot_L") bones.footL = obj;
-      else if (n === "UpperLeg_R") bones.upperLegR = obj;
-      else if (n === "LowerLeg_R") bones.lowerLegR = obj;
-      else if (n === "Foot_R") bones.footR = obj;
+      else if (n === "UpperArm_L" || n === "LeftArm") bones.upperArmL = obj;
+      else if (n === "LowerArm_L" || n === "LeftForeArm") bones.lowerArmL = obj;
+      else if (n === "Hand_L" || n === "LeftHand") bones.handL = obj;
+      else if (n === "UpperArm_R" || n === "RightArm") bones.upperArmR = obj;
+      else if (n === "LowerArm_R" || n === "RightForeArm") bones.lowerArmR = obj;
+      else if (n === "Hand_R" || n === "RightHand") bones.handR = obj;
+      else if (n === "UpperLeg_L" || n === "LeftUpLeg") bones.upperLegL = obj;
+      else if (n === "LowerLeg_L" || n === "LeftLeg") bones.lowerLegL = obj;
+      else if (n === "Foot_L" || n === "LeftFoot") bones.footL = obj;
+      else if (n === "UpperLeg_R" || n === "RightUpLeg") bones.upperLegR = obj;
+      else if (n === "LowerLeg_R" || n === "RightLeg") bones.lowerLegR = obj;
+      else if (n === "Foot_R" || n === "RightFoot") bones.footR = obj;
     });
 
     const mixer = new THREE.AnimationMixer(cloned);
     const actions: GltfHumanRig["actions"] = {};
     for (const clip of gltf.animations) {
-      if (clip.name === "Idle" || clip.name === "Walk" || clip.name === "Run") {
+      const lc = clip.name.toLowerCase();
+      const mapped: "Idle" | "Walk" | "Run" | null =
+        lc === "idle" ? "Idle" : lc === "walk" ? "Walk" : lc === "run" ? "Run" : null;
+      if (mapped) {
         const action = mixer.clipAction(clip);
         action.enabled = true;
         action.setLoop(THREE.LoopRepeat, Infinity);
-        actions[clip.name] = action;
+        actions[mapped] = action;
       }
     }
 
@@ -331,6 +399,7 @@ export class GltfCastLibrary {
     return {
       isGltf: true,
       actorId: actor.id,
+      modelKey: key,
       root,
       modelRoot: cloned,
       mixer,
@@ -391,6 +460,11 @@ export function updateGltfHumanRig(
         }
       }
       rig.currentClip = desiredClip;
+    } else if (desiredClip === "Idle") {
+      // Models without an Idle clip (e.g. Grab3D hero Kabir) hold clean grounded A-pose with breathing
+      rig.mixer.stopAllAction();
+      resetRigToRestPose(rig);
+      rig.currentClip = "Idle";
     }
   }
 
@@ -407,7 +481,12 @@ export function updateGltfHumanRig(
   if (actor.pose === "sit") {
     // Ground hips cleanly onto seat cushion; reset legs/arms from rest first so IK solves from clean state!
     resetRigToRestPose(rig);
-    rig.modelRoot.position.set(0, actor.seat === "rear_left" ? -0.78 : -0.72, -0.02);
+    const hipDrop = rig.modelKey === "kabir_hero"
+      ? -0.86
+      : actor.seat === "rear_left"
+      ? -0.78
+      : -0.72;
+    rig.modelRoot.position.set(0, hipDrop, -0.02);
     rig.root.updateMatrixWorld(true);
 
     _fwd.set(Math.sin(actor.yaw), 0, Math.cos(actor.yaw));
@@ -467,7 +546,29 @@ export function updateGltfHumanRig(
 
   // On foot: grounded at y = 0, full skeletal animation clip driving Idle / Walk / Run!
   rig.modelRoot.position.set(0, 0, 0);
-  rig.mixer.update(dt);
+  if (desiredClip === "Idle" && !rig.actions.Idle) {
+    // Natural relaxed idle arms + gentle breathing for hero rig without an Idle clip
+    resetRigToRestPose(rig);
+    if (b.upperArmL && b.lowerArmL && b.upperArmR && b.lowerArmR) {
+      b.hips?.getWorldPosition(_aPos);
+      _fwd.set(Math.sin(actor.yaw), 0, Math.cos(actor.yaw));
+      _right.set(-Math.cos(actor.yaw), 0, Math.sin(actor.yaw));
+      // Relaxed arms alongside hips
+      if (b.handL && b.handR) {
+        _targetL.copy(_aPos).addScaledVector(_right, -0.26).addScaledVector(_fwd, 0.04).addScaledVector(_up, -0.10);
+        _targetR.copy(_aPos).addScaledVector(_right, 0.26).addScaledVector(_fwd, 0.04).addScaledVector(_up, -0.10);
+        _poleL.copy(_right).multiplyScalar(-0.6).addScaledVector(_fwd, -0.4);
+        _poleR.copy(_right).multiplyScalar(0.6).addScaledVector(_fwd, -0.4);
+        solveTwoBoneIK(b.upperArmL, b.lowerArmL, b.handL, _targetL, _poleL);
+        solveTwoBoneIK(b.upperArmR, b.lowerArmR, b.handR, _targetR, _poleR);
+      }
+    }
+    if (b.spine) {
+      b.spine.rotation.x += Math.sin(timeSec * 1.6 + actor.breathPhase) * 0.018;
+    }
+  } else {
+    rig.mixer.update(dt);
+  }
 
   // Idle clip has NO tracks for LowerLeg/Foot — keep them explicitly locked to rest pose
   // so knees never stay bent or soles lifted after exiting the jeep!

@@ -52,6 +52,7 @@ export function renderTitle(root: HTMLElement, app: GameApp, meta: AppMeta, chap
     <dt>F / H</dt><dd>Equip / stow on foot</dd><dt>Right + left click</dt><dd>Aim and fire</dd></dl>
     <p>Keep left. The gold ring marks your goal. On the way back, orange leads through the market and green crosses the forest bridge.</p>`));
   root.querySelector("#creditsBtn")!.addEventListener("click", () => panelView("Credits &amp; Licenses", `
+    <p><strong>Hero Kabir Model:</strong> <em>Man in T-Shirt and Jeans (Rigged)</em> by <a href="https://grab3d.com/models/characters/man-in-t-shirt/" target="_blank" rel="noopener" style="color:#ffd163">Grab3D</a> (<strong>CC0</strong>). Optimized locally from 300k tris (13.3 MB) to 24k tris (1.47 MB), lazy-loaded on medium/high tiers.</p>
     <p><strong>3D Casual People Models:</strong> <em>Man in Polo Shirt</em>, <em>Woman in Denim Jacket</em>, and <em>Older Man in Cardigan</em> by <strong>Vinish (vinish.dev)</strong>.</p>
     <p>Source: <a href="https://vinish.dev/free-3d-models/casual-people" target="_blank" rel="noopener" style="color:#ffd163">vinish.dev/free-3d-models/casual-people</a></p>
     <p>License: <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#ffd163">CC BY 4.0</a></p>

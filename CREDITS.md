@@ -1,5 +1,17 @@
 # Asset Credits & Licenses
 
+## Hero Kabir Model (CC0)
+
+Original fictional lead **Kabir** on medium/high graphics tiers uses a locally stored, optimized, rigged everyday male model released under **CC0 (Public Domain Dedication)** by **Grab3D**:
+
+- **Man in T-Shirt and Jeans (Rigged)** (`public/models/kabir-hero.glb`) — Kabir on medium/high tiers (lazy-loaded independently; falls back to Vinish polo model on low tier or offline)
+
+**Source:** https://grab3d.com/models/characters/man-in-t-shirt/  
+**License:** CC0 1.0 Universal (Public Domain)  
+**Modifications:** Simplified from 300,000 triangles (13.32 MB) to ~24,000 triangles (1.47 MB) with 1024×1024 JPEG PBR textures using `@gltf-transform/cli`, scaled to Kabir's height, grounded at `y = 0`, paired with relaxed idle IK/breathing, seated world-space two-bone hand IK, and subtle night-lighting material lift.
+
+---
+
 ## Rigged 3D Human Characters
 
 The hero cast and standing/walking adult characters use locally stored, textured, rigged GLB models created by **Vinish (vinish.dev)** under the **Creative Commons Attribution 4.0 International (CC BY 4.0)** license:

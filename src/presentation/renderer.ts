@@ -33,6 +33,7 @@ export class NoorabadRenderer implements RendererPort {
   private lastCamPos = new THREE.Vector3(0, 4.2, 4.5);
   private lastCamTarget = new THREE.Vector3(0, 1.1, 14);
   private renderScale = 1.0;
+  private currentTier: QualityTier = "medium";
   private reducedShake = false;
   private unsupported = false;
   private shot: SceneDef["cameraPreset"] | undefined;
@@ -83,7 +84,8 @@ export class NoorabadRenderer implements RendererPort {
     this.jeepVis = buildJeepVisual();
     this.scene.add(this.jeepVis.root);
 
-    // Preload CC BY 4.0 Vinish rigged GLB hero cast asynchronously (procedural rigs act as instant fallback)
+    // Preload CC BY 4.0 Vinish rigged GLB cast asynchronously (procedural rigs act as instant fallback),
+    // then independently lazy-load the CC0 high-detail Kabir hero rig on medium/high tiers.
     void this.castLib.preload().then(() => {
       if (!this.castLib.isReady()) return;
       for (const [id, rig] of this.humanRigs) {
@@ -91,6 +93,16 @@ export class NoorabadRenderer implements RendererPort {
           this.scene.remove(rig.root);
           this.humanRigs.delete(id);
         }
+      }
+      if (this.currentTier !== "low") {
+        void this.castLib.preloadHeroKabir().then((ok) => {
+          if (!ok || this.currentTier === "low") return;
+          const cur = this.humanRigs.get("lead.kabir");
+          if (cur && (!("isGltf" in cur) || cur.modelKey !== "kabir_hero")) {
+            this.scene.remove(cur.root);
+            this.humanRigs.delete("lead.kabir");
+          }
+        });
       }
     });
   }
@@ -126,8 +138,24 @@ export class NoorabadRenderer implements RendererPort {
   }
 
   applyQuality(tier: QualityTier, renderScale: number, reducedShake: boolean): void {
+    const prevTier = this.currentTier;
+    this.currentTier = tier;
     this.renderScale = renderScale;
     this.reducedShake = reducedShake;
+    // Cap complexity on weaker ("low") hardware by using the lighter base rig for Kabir
+    if (tier === "low" && prevTier !== "low") {
+      const cur = this.humanRigs.get("lead.kabir");
+      if (cur && "isGltf" in cur && cur.modelKey === "kabir_hero") {
+        this.scene.remove(cur.root);
+        this.humanRigs.delete("lead.kabir");
+      }
+    } else if (tier !== "low" && prevTier === "low" && this.castLib.hasHeroKabir()) {
+      const cur = this.humanRigs.get("lead.kabir");
+      if (cur && (!("isGltf" in cur) || cur.modelKey !== "kabir_hero")) {
+        this.scene.remove(cur.root);
+        this.humanRigs.delete("lead.kabir");
+      }
+    }
     if (this.renderer && this.container) {
       const dprCap = tier === "high" ? 1.5 : tier === "medium" ? 1.0 : 0.85;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * renderScale);
@@ -209,7 +237,7 @@ export class NoorabadRenderer implements RendererPort {
       activeActorIds.add(actor.id);
       let rig = this.humanRigs.get(actor.id);
       if (!rig) {
-        rig = this.castLib.instantiate(actor) ?? buildHumanRig(actor);
+        rig = this.castLib.instantiate(actor, this.currentTier !== "low") ?? buildHumanRig(actor);
         this.humanRigs.set(actor.id, rig);
         this.scene.add(rig.root);
       }
