@@ -11,6 +11,7 @@ import {
 
 export interface NoorabadSceneRefs {
   root: THREE.Group;
+  roadMat: THREE.MeshStandardMaterial;
   cinemaScreen: THREE.Mesh;
   cinemaScreenMode: string;
   naazLetterMeshes: THREE.Mesh[];
@@ -56,6 +57,8 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphalt.map,
     roughnessMap: asphalt.roughnessMap,
+    normalMap: asphalt.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     roughness: 0.72,
     metalness: 0.14
   });
@@ -80,6 +83,13 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     const angle = Math.atan2(dx, dz);
     const mat = r.kind === "forest" ? forestRoadMat : r.kind === "bridge" ? bridgeDeckMat : roadMat;
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(r.width, 0.06, len + 2.2), mat);
+    if (mat === roadMat) {
+      // Keep one texture tile near five metres on all streets, even the long bazaar.
+      const uv = mesh.geometry.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, uv.getX(i) * r.width / 5, uv.getY(i) * (len + 2.2) / 5);
+      }
+    }
     mesh.position.set((r.a.x + r.b.x) / 2, r.kind === "bridge" ? 0.02 : 0.0, (r.a.z + r.b.z) / 2);
     mesh.rotation.y = angle;
     mesh.receiveShadow = true;
@@ -563,9 +573,11 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     [61, 4.4, -67, "#ccecf2", 26]      // River Ghat pump house
   ];
   const tmpColor = new THREE.Color();
+  const landmarkTarget = new THREE.Vector3();
 
   return {
     root,
+    roadMat,
     cinemaScreen,
     cinemaScreenMode: currentScreenMode,
     naazLetterMeshes,
@@ -603,10 +615,13 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
         const d2 = dx * dx + dz * dz;
         if (d2 < bestD2) { bestD2 = d2; best = lp; }
       }
-      landmarkLight.position.lerp(new THREE.Vector3(best[0], best[1], best[2]), 0.12);
+      const fade = 1 - Math.pow(0.88, dt * 60);
+      landmarkLight.position.lerp(landmarkTarget.set(best[0], best[1], best[2]), fade);
       tmpColor.set(best[3]);
-      landmarkLight.color.lerp(tmpColor, 0.12);
-      landmarkLight.intensity += (best[4] - landmarkLight.intensity) * 0.12;
+      landmarkLight.color.lerp(tmpColor, fade);
+      landmarkLight.intensity += (best[4] - landmarkLight.intensity) * fade;
+      roadMat.roughness = 1 - intensity * 0.48;
+      roadMat.envMapIntensity = 0.16 + intensity * 0.68;
 
       const effective = intensity * rainDensityScale;
       rainLines.visible = effective > 0.04;

@@ -130,3 +130,34 @@ describe("Phase 1 · Prove the street", () => {
     expect(state.traffic.length).toBe(0);
   });
 });
+
+describe("Parked jeep clearance", () => {
+  it.each([0, Math.PI / 3, Math.PI / 2, -2.4])("blocks walking through a door at yaw %f", yaw => {
+    const state = makeState();
+    state.jeep.yaw = yaw;
+    expect(tryExitJeep(state, [], [])).toBe(true);
+    state.playerTransform.yaw = yaw + Math.PI / 2;
+    const input = { ...createEmptyInput(), moveForward: 1, jog: true };
+    for (let i = 0; i < 90; i++) stepActorsSystem(state, input, 1 / 60, [], []);
+    const pos = state.playerTransform.position;
+    const localX = (pos.x - state.jeep.position.x) * Math.cos(yaw) - (pos.z - state.jeep.position.z) * Math.sin(yaw);
+    expect(localX).toBeCloseTo(-1.67);
+    expect(Math.hypot(state.playerVelocity.x, state.playerVelocity.z)).toBeLessThan(0.01);
+    expect(state.actors.find(a => a.id === "lead.kabir")?.pose).toBe("stand");
+    expect(tryBoardJeep(state)).toBe(true);
+  });
+
+  it("uses a clear passenger door or stays seated when all exits are blocked", () => {
+    const state = makeState();
+    state.jeep.position = { x: 0, y: 0, z: 0 };
+    state.jeep.yaw = 0;
+    const wall = (x: number) => ({
+      id: String(x), cellId: "naaz", blocksSight: true,
+      bounds: { minX: x - 0.4, maxX: x + 0.4, minY: 0, maxY: 3, minZ: -3, maxZ: 3 }
+    });
+    expect(tryExitJeep(state, [wall(-2), wall(2)], [])).toBe(false);
+    expect(state.playerOnFoot).toBe(false);
+    expect(tryExitJeep(state, [wall(-2)], [])).toBe(true);
+    expect(state.playerTransform.position.x).toBeGreaterThan(1.6);
+  });
+});

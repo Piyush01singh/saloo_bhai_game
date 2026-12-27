@@ -1,20 +1,38 @@
 # Asset Credits & Licenses
 
-## Hero Kabir Model (CC0)
+## Title screen photograph
 
-Original fictional lead **Kabir** on medium/high graphics tiers uses a locally stored, optimized, rigged everyday male model released under **CC0 (Public Domain Dedication)** by **Grab3D**:
+[Salman Khan at the launch of Bigg Boss 6](https://commons.wikimedia.org/wiki/File:Salman_Khan.jpg) by Bollywood Hungama, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The original JPEG is stored at `public/salman-khan.jpg` and displayed with a fan tribute caption. The photo appears only on the menu. No endorsement or affiliation is implied.
 
-- **Man in T-Shirt and Jeans (Rigged)** (`public/models/kabir-hero.glb`) — Kabir on medium/high tiers (lazy-loaded independently; falls back to Vinish polo model on low tier or offline)
+## Main cast and pedestrians
 
-**Source:** https://grab3d.com/models/characters/man-in-t-shirt/  
-**License:** CC0 1.0 Universal (Public Domain)  
-**Modifications:** Simplified from 300,000 triangles (13.32 MB) to ~24,000 triangles (1.47 MB) with 1024×1024 JPEG PBR textures using `@gltf-transform/cli`, scaled to Kabir's height, grounded at `y = 0`, paired with relaxed idle IK/breathing, seated world-space two-bone hand IK, and subtle night-lighting material lift.
+The following rigged GLBs are adapted from [Grab3D](https://grab3d.com/) assets released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
----
+| Role | Source model | File under `public/models/` | Triangles |
+| --- | --- | --- | ---: |
+| Kabir | [Man in T-shirt](https://grab3d.com/models/characters/man-in-t-shirt/) | `kabir-hero.glb` | 30,000 |
+| Meera | [Business woman](https://grab3d.com/models/characters/business-woman/) | `meera.glb` | 24,000 |
+| Raghu | [Mechanic](https://grab3d.com/models/characters/mechanic/) | `raghu.glb` | 24,000 |
+| Street walkers | [Hiker](https://grab3d.com/models/characters/hiker/) | `commuter.glb` | 10,500 |
+| Street walkers | [Female pilot](https://grab3d.com/models/characters/female-pilot/) | `traveller.glb` | 10,500 |
 
-## Rigged 3D Human Characters
+The models share their original walk and run animations with a new eight-second idle loop. The three leads have independent eyelid and jaw morphs. These approximate expressions on textured surfaces. They do not provide a mouth interior or phoneme-level lip sync. All five assets use downsampled JPEG textures and Meshopt geometry compression. The runtime uses separate skeletons for pose blending, steering and mirror gestures.
 
-The hero cast and standing/walking adult characters use locally stored, textured, rigged GLB models created by **Vinish (vinish.dev)** under the **Creative Commons Attribution 4.0 International (CC BY 4.0)** license:
+### Optional asset rebuild
+
+The game already contains the optimized files. To regenerate them, download the rigged GLB variant from each source above into a separate directory. Name the files `man-in-t-shirt.glb`, `business-woman.glb`, `mechanic.glb`, `hiker.glb` and `female-pilot.glb`. The measured landmarks depend on the source meshes and bind poses. Recheck expressions if the source versions change.
+
+From the repository root, after installing the game dependencies, run the following commands with Node 22 or newer.
+
+```sh
+npm install --no-save --package-lock=false @gltf-transform/core@4.5.1 @gltf-transform/extensions@4.5.1 @gltf-transform/functions@4.5.1 meshoptimizer@1.2.0 sharp@0.35.6
+node tools/build-cast.mjs /path/to/rigged-models
+npm test
+```
+
+## Fallback characters
+
+If a primary file fails to load, the game tries locally stored, textured, rigged GLB models created by **Vinish (vinish.dev)** under the **Creative Commons Attribution 4.0 International (CC BY 4.0)** license:
 
 - **Man in Polo Shirt** (`public/models/man-in-polo-shirt.glb`) — Kabir & adult male extras
 - **Woman in Denim Jacket** (`public/models/woman-in-denim-jacket.glb`) — Meera & projectionist

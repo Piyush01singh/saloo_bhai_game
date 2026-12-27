@@ -489,6 +489,7 @@ export interface SettingsDTO {
   volumeMaster: number;
   volumeAmbience: number;
   volumeVoice: number;
+  storyVoice?: boolean;
   keyBindings: Record<string, string>;
 }
 

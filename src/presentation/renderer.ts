@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import type { SceneDef, QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
+import { jeepObstructsView } from "../systems/actors";
 import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
-import { GltfCastLibrary, updateGltfHumanRig, type GltfHumanRig } from "./gltfCast";
-import { WeatherEffectsSystem, buildNightCityEnvMap, buildWetReflectionStreaks } from "./effects";
+import { GltfCastLibrary, selectCastModelForActor, updateGltfHumanRig, type GltfHumanRig } from "./gltfCast";
+import { buildContactShadows, WeatherEffectsSystem, buildNightCityEnvMap, buildWetReflectionStreaks } from "./effects";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
   applyJeepEnvMap,
@@ -21,6 +22,8 @@ export class NoorabadRenderer implements RendererPort {
   private env: NoorabadSceneRefs;
   private jeepVis: JeepVisual;
   private castLib = new GltfCastLibrary();
+  private contactShadows = buildContactShadows();
+  private contactMatrix = new THREE.Matrix4();
   private weatherFx = new WeatherEffectsSystem();
   private envMapTex: THREE.Texture | null = null;
   private humanRigs = new Map<string, HumanRig | GltfHumanRig>();
@@ -38,16 +41,21 @@ export class NoorabadRenderer implements RendererPort {
   private unsupported = false;
   private shot: SceneDef["cameraPreset"] | undefined;
   private sceneTime = 0;
+  private lastFrameTime = 0;
+  private speaker = "";
+  private pendingRigs = new Map<string, ReturnType<typeof selectCastModelForActor>>();
   private moonLight: THREE.DirectionalLight;
   private lastView = "";
   private tmpLandmark = new THREE.Vector3();
   private wheel10World = new THREE.Vector3();
   private wheel2World = new THREE.Vector3();
+  private seatWorld = new THREE.Vector3();
   private mirrorWorld = new THREE.Vector3();
 
-  setShot(scene: SceneDef | null, elapsed: number): void {
+  setShot(scene: SceneDef | null, elapsed: number, speaker = ""): void {
     this.shot = scene?.cameraPreset;
     this.sceneTime = elapsed;
+    this.speaker = speaker;
   }
 
   constructor() {
@@ -65,6 +73,8 @@ export class NoorabadRenderer implements RendererPort {
     const moon = new THREE.DirectionalLight("#c2dcf4", 1.25);
     moon.position.set(-28, 42, 24);
     moon.castShadow = true;
+    moon.shadow.normalBias = 0.025;
+    moon.shadow.bias = -0.0003;
     moon.shadow.mapSize.set(512, 512);
     moon.shadow.camera.near = 8;
     moon.shadow.camera.far = 110;
@@ -79,30 +89,19 @@ export class NoorabadRenderer implements RendererPort {
     this.env = buildNoorabadEnvironment();
     this.scene.add(this.env.root);
     this.scene.add(buildWetReflectionStreaks());
-    this.scene.add(this.weatherFx.group);
+    this.scene.add(this.weatherFx.group, this.contactShadows);
 
     this.jeepVis = buildJeepVisual();
     this.scene.add(this.jeepVis.root);
 
-    // Preload CC BY 4.0 Vinish rigged GLB cast asynchronously (procedural rigs act as instant fallback),
-    // then independently lazy-load the CC0 high-detail Kabir hero rig on medium/high tiers.
-    void this.castLib.preload().then(() => {
-      if (!this.castLib.isReady()) return;
-      for (const [id, rig] of this.humanRigs) {
-        if (!("isGltf" in rig)) {
-          this.scene.remove(rig.root);
-          this.humanRigs.delete(id);
-        }
-      }
-      if (this.currentTier !== "low") {
-        void this.castLib.preloadHeroKabir().then((ok) => {
-          if (!ok || this.currentTier === "low") return;
-          const cur = this.humanRigs.get("lead.kabir");
-          if (cur && (!("isGltf" in cur) || cur.modelKey !== "kabir_hero")) {
-            this.scene.remove(cur.root);
-            this.humanRigs.delete("lead.kabir");
-          }
-        });
+    // Stream leads first. Keep stable identities when adaptive quality changes.
+    void this.castLib.preload(key => {
+      for (const [id, pending] of this.pendingRigs) {
+        if (pending !== key) continue;
+        const rig = this.humanRigs.get(id);
+        if (rig) this.scene.remove(rig.root);
+        this.humanRigs.delete(id);
+        this.pendingRigs.delete(id);
       }
     });
   }
@@ -121,13 +120,13 @@ export class NoorabadRenderer implements RendererPort {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * this.renderScale);
       this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.BasicShadowMap;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.38;
-      // Jeep-ONLY night-city environment map (NO global scene.environment!)
-      // Gives jeep paint, chrome, mirrors & glass crisp reflections without paying IBL cost on roads/buildings/cast.
+      // Keep image-based lighting local to reflective surfaces.
       this.envMapTex = buildNightCityEnvMap(this.renderer);
       this.scene.environment = null;
+      this.env.roadMat.envMap = this.envMapTex;
       applyJeepEnvMap(this.jeepVis, this.envMapTex);
       container.innerHTML = "";
       container.appendChild(this.renderer.domElement);
@@ -138,27 +137,17 @@ export class NoorabadRenderer implements RendererPort {
   }
 
   applyQuality(tier: QualityTier, renderScale: number, reducedShake: boolean): void {
-    const prevTier = this.currentTier;
     this.currentTier = tier;
     this.renderScale = renderScale;
     this.reducedShake = reducedShake;
-    // Cap complexity on weaker ("low") hardware by using the lighter base rig for Kabir
-    if (tier === "low" && prevTier !== "low") {
-      const cur = this.humanRigs.get("lead.kabir");
-      if (cur && "isGltf" in cur && cur.modelKey === "kabir_hero") {
-        this.scene.remove(cur.root);
-        this.humanRigs.delete("lead.kabir");
-      }
-    } else if (tier !== "low" && prevTier === "low" && this.castLib.hasHeroKabir()) {
-      const cur = this.humanRigs.get("lead.kabir");
-      if (cur && (!("isGltf" in cur) || cur.modelKey !== "kabir_hero")) {
-        this.scene.remove(cur.root);
-        this.humanRigs.delete("lead.kabir");
-      }
-    }
     if (this.renderer && this.container) {
       const dprCap = tier === "high" ? 1.5 : tier === "medium" ? 1.0 : 0.85;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * renderScale);
+      const reflection = tier === "low" ? null : this.envMapTex;
+      if (this.env.roadMat.envMap !== reflection) {
+        this.env.roadMat.envMap = reflection;
+        this.env.roadMat.needsUpdate = true;
+      }
       this.renderer.shadowMap.enabled = tier !== "low";
       this.moonLight.castShadow = tier !== "low";
       const mapSz = tier === "high" ? 1024 : 512;
@@ -196,6 +185,8 @@ export class NoorabadRenderer implements RendererPort {
     if (this.unsupported || !this.renderer) return;
 
     const timeSec = snapshot.activeTimeSec;
+    const dt = THREE.MathUtils.clamp(timeSec - this.lastFrameTime, 0, 0.1);
+    this.lastFrameTime = timeSec;
 
     const t = this.sceneTime;
     const opening = this.shot === "cinema_screen_blank";
@@ -233,42 +224,69 @@ export class NoorabadRenderer implements RendererPort {
 
     // Sync actors (realistic sleepers, leads, bystanders)
     const activeActorIds = new Set<string>();
+    let visibleCast = 0;
+    this.contactShadows.count = 0;
     for (const actor of snapshot.actors) {
       activeActorIds.add(actor.id);
       let rig = this.humanRigs.get(actor.id);
+      const distance = Math.hypot(actor.position.x - this.camera.position.x, actor.position.z - this.camera.position.z);
+      const maxDistance = this.currentTier === "low" ? 32 : 55;
+      if (actor.role !== "lead" && distance > maxDistance) {
+        if (rig) rig.root.visible = false;
+        continue;
+      }
+      const newlyVisible = !rig?.root.visible;
       if (!rig) {
-        rig = this.castLib.instantiate(actor, this.currentTier !== "low") ?? buildHumanRig(actor);
+        rig = this.castLib.instantiate(actor) ?? buildHumanRig(actor);
+        const key = selectCastModelForActor(actor);
+        if (key && !("isGltf" in rig)) this.pendingRigs.set(actor.id, key);
         this.humanRigs.set(actor.id, rig);
         this.scene.add(rig.root);
       }
       const driver = actor.seat === "driver" || actor.id === "lead.kabir" && bridge;
       rig.root.visible = (!bridge && !insert) || driver;
       if (!rig.root.visible) continue;
-      const distance = Math.hypot(actor.position.x - this.camera.position.x,actor.position.z - this.camera.position.z);
-      if (distance > 55 && actor.role !== "lead") { rig.root.visible = false; continue; }
-      if (distance > 25 && actor.role !== "lead" && snapshot.tick % 4) continue;
-      const effectiveActor = bridge ? { ...actor, pose: "sit" as const, seat: "driver" as const } : actor;
-      if (bridge) {
-        effectiveActor.position = { x: filmX - 0.1, y: 0.72, z: -86.46 };
-        effectiveActor.yaw = -Math.PI / 2;
+      if ("isGltf" in rig) {
+        visibleCast++;
+        if (!bridge && actor.pose !== "sit" && this.contactShadows.count < this.contactShadows.instanceMatrix.count) {
+          const pos = actor.position;
+          this.contactMatrix.makeTranslation(pos.x, Math.max(0.059, pos.y + 0.008), pos.z);
+          this.contactShadows.setMatrixAt(this.contactShadows.count++, this.contactMatrix);
+        }
+      }
+      if (!newlyVisible && distance > 25 && actor.role !== "lead" && snapshot.tick % 4) continue;
+      let effectiveActor = actor;
+      if (bridge || (actor.pose === "sit" && actor.inVehicle)) {
+        // Ride the suspension with the chassis, keeping seated hands on the moving wheel.
+        if (bridge) this.seatWorld.set(-0.46, 0.72, 0.1);
+        else {
+          this.seatWorld.copy(actor.position);
+          this.jeepVis.root.worldToLocal(this.seatWorld);
+        }
+        this.jeepVis.chassis.localToWorld(this.seatWorld);
+        effectiveActor = { ...actor, position: this.seatWorld, pose: "sit",
+          seat: bridge ? "driver" : actor.seat, yaw: bridge ? -Math.PI / 2 : actor.yaw };
       }
       if ("isGltf" in rig) {
         let mirrorBlend = 0;
         let tapOffset = 0;
+        let wink = 0;
         if (cut && driver && t < 6.4) {
           const phase = t % 3.2;
           mirrorBlend = Math.min(1, phase * 3, Math.max(0, (1.3 - phase) * 3));
           for (const beat of [2.15, 2.55]) {
             tapOffset = Math.max(tapOffset, 0.07 * Math.max(0, 1 - Math.abs(phase - beat) * 6));
           }
-          if (rig.bones.head) rig.bones.head.rotation.y = 0.28 * Math.sin(phase * 1.6);
+          wink = Math.min(1, Math.max(0, (0.20 - Math.abs(phase - 1.26)) / 0.09));
         }
         updateGltfHumanRig(rig, effectiveActor, timeSec, {
           wheelLeftWorld: this.wheel10World,
           wheelRightWorld: this.wheel2World,
           mirrorWorld: this.mirrorWorld,
           mirrorBlend,
-          tapOffset
+          tapOffset,
+          wink,
+          speaking: actor.role === "lead" && this.speaker === actor.name
         });
       } else {
         updateHumanRig(rig, effectiveActor, timeSec);
@@ -283,10 +301,12 @@ export class NoorabadRenderer implements RendererPort {
         }
       }
     }
+    this.contactShadows.instanceMatrix.needsUpdate = true;
     for (const [id, rig] of this.humanRigs) {
       if (!activeActorIds.has(id)) {
         this.scene.remove(rig.root);
         this.humanRigs.delete(id);
+        this.pendingRigs.delete(id);
       }
     }
 
@@ -356,7 +376,7 @@ export class NoorabadRenderer implements RendererPort {
       }
       if (u.kind === "jeep" && u.speed > 0.2) {
         mesh.children.forEach((c) => {
-          if (c.name === "policeWheel") c.rotation.x += (u.speed / 0.38) * (1 / 60);
+          if (c.name === "policeWheel") c.rotation.x += (u.speed / 0.38) * dt;
         });
       }
     }
@@ -428,6 +448,13 @@ export class NoorabadRenderer implements RendererPort {
         focus.z - Math.cos(camYaw) * dist
       );
       desiredTarget.set(focus.x, 1.25, focus.z);
+      if (jeepObstructsView(desiredTarget, desiredPos, jeep)) {
+        // Lift over the side rail while turning around a parked vehicle.
+        desiredPos.y = 5.2;
+        desiredTarget.y = 1.55;
+        desiredPos.x = THREE.MathUtils.lerp(focus.x, desiredPos.x, 0.65);
+        desiredPos.z = THREE.MathUtils.lerp(focus.z, desiredPos.z, 0.65);
+      }
     } else {
       // Default slightly raised rear chase view with clear near kerb (bounded orbit)
       const dist = snapshot.cameraMode === "orbit" ? 7.8 : 7.0;
@@ -451,15 +478,16 @@ export class NoorabadRenderer implements RendererPort {
       this.lastCamTarget.copy(desiredTarget);
     }
     this.lastView = view;
-    this.lastCamPos.lerp(desiredPos, 0.18);
-    this.lastCamTarget.lerp(desiredTarget, 0.18);
+    const follow = 1 - Math.pow(0.82, dt * 60);
+    this.lastCamPos.lerp(desiredPos, follow);
+    this.lastCamTarget.lerp(desiredTarget, follow);
     this.camera.position.copy(this.lastCamPos);
     this.camera.lookAt(this.lastCamTarget);
 
-    // Keep tight directional shadow frustum centered on player jeep for crisp shadows at low cost
-    this.tmpLandmark.set(jeep.position.x, 0, jeep.position.z);
+    // Keep the shadow frustum centered on the player, including on foot.
+    this.tmpLandmark.set(focus.x, 0, focus.z);
     this.moonLight.target.position.copy(this.tmpLandmark);
-    this.moonLight.position.set(jeep.position.x - 24, 38, jeep.position.z + 20);
+    this.moonLight.position.set(focus.x - 24, 38, focus.z + 20);
 
     // Distance-cull far static district prop groups (collisions/raycasts remain authoritative in world data!)
     if (this.shot !== "balcony_reveal" && !bridge) {
@@ -472,9 +500,9 @@ export class NoorabadRenderer implements RendererPort {
     }
 
     // Rain streaks, batched tyre spray & ground rain splash rings
-    this.env.updateRain(1 / 60, snapshot.rainIntensity, this.lastCamTarget);
+    this.env.updateRain(dt, snapshot.rainIntensity, this.lastCamTarget);
     this.weatherFx.update(
-      1 / 60,
+      dt,
       snapshot.rainIntensity,
       jeep.position,
       jeep.yaw,
@@ -493,6 +521,7 @@ export class NoorabadRenderer implements RendererPort {
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
       actorsTotal: snapshot.actors.length,
+      cast: visibleCast,
       trafficTotal: snapshot.traffic.length,
       pursuitVehicles,
       vehiclesTotal: 1 + snapshot.traffic.length + pursuitVehicles
@@ -500,6 +529,10 @@ export class NoorabadRenderer implements RendererPort {
   }
 
   dispose(): void {
+    this.contactShadows.geometry.dispose();
+    this.contactShadows.material.map?.dispose();
+    this.contactShadows.material.dispose();
+    this.contactShadows.dispose();
     this.humanRigs.clear();
     this.trafficMeshes.clear();
     this.wildlifeMeshes.clear();

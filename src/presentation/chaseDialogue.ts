@@ -259,6 +259,7 @@ export class ChaseCues {
 interface ClipSlotState {
   enabled: boolean;
   clip: HTMLAudioElement | null;
+  blob?: Blob;
   sourceLabel: "none" | "user" | "dev_private";
 }
 
@@ -270,6 +271,7 @@ export class ChaseDialogue {
   private activeClip: HTMLAudioElement | null = null;
   private playing = false;
   private previewing = false;
+  private volume = 1;
   private masterEnabled = true;
   private refresh: (() => void) | null = null;
 
@@ -330,6 +332,7 @@ export class ChaseDialogue {
       slot.clip.ontimeupdate = slot.clip.onended = slot.clip.onerror = null;
       if (slot.clip.src) URL.revokeObjectURL(slot.clip.src);
       slot.clip = null;
+      slot.blob = undefined;
     }
     slot.sourceLabel = "none";
     if (persist) void persistClip(id, null, slot.enabled);
@@ -363,6 +366,7 @@ export class ChaseDialogue {
       this.refresh?.();
     };
     slot.clip = audio;
+    if (source === "user") slot.blob = blob;
     slot.sourceLabel = source;
     if (persist && source === "user") void persistClip(id, blob, slot.enabled);
     this.refresh?.();
@@ -429,7 +433,7 @@ export class ChaseDialogue {
         const slot = this.slots.get(sc.id)!;
         slot.enabled = toggle.checked;
         if (!slot.enabled && this.activeClip === slot.clip) this.stop();
-        void persistClip(sc.id, null, slot.enabled);
+        void persistClip(sc.id, slot.blob ?? null, slot.enabled);
       };
       fileInput.onchange = () => {
         const file = fileInput.files?.[0];
@@ -447,6 +451,7 @@ export class ChaseDialogue {
         this.previewing = true;
         this.activeClip = slot.clip;
         slot.clip.currentTime = 0;
+        slot.clip.volume = this.volume;
         void slot.clip.play().catch(() => {
           status.textContent = "Cannot play this clip";
         });
@@ -466,6 +471,8 @@ export class ChaseDialogue {
   }
 
   update(s: SimulationSnapshot, reset: boolean, volume: number): DialogueLine | null {
+    this.volume = Math.min(1, Math.max(0, volume));
+    if (this.activeClip) this.activeClip.volume = this.volume;
     if (!s.paused) {
       this.refresh = null;
       if (this.previewing) this.stop();

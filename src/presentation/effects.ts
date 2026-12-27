@@ -3,8 +3,7 @@ import type { QualityTier } from "../contracts";
 
 /**
  * Generates a lightweight procedural night-city reflection environment map via PMREMGenerator.
- * Applied ONLY to the hero jeep (paint, chrome, mirrors, windshield) — NOT scene.environment —
- * so roads, buildings, trees, and people avoid full per-pixel IBL shader cost!
+ * Shared by the jeep and wet asphalt without enabling global environment lighting.
  */
 export function buildNightCityEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   const canvas = document.createElement("canvas");
@@ -75,6 +74,15 @@ export function buildWetReflectionStreaks(): THREE.InstancedMesh {
   grad.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 64, 128);
+  // Break the glow into ripples and taper both sides before the edge of the quad.
+  const pixels = ctx.getImageData(0, 0, c.width, c.height);
+  for (let y = 0; y < c.height; y++) {
+    const ripple = 0.55 + 0.28 * Math.sin(y * 2.52) + 0.17 * Math.sin(y * 1.32);
+    for (let x = 0; x < c.width; x++) {
+      pixels.data[(y * c.width + x) * 4 + 3] *= ripple * Math.sin(Math.PI * x / (c.width - 1)) ** 2;
+    }
+  }
+  ctx.putImageData(pixels, 0, 0);
   const streakTex = new THREE.CanvasTexture(c);
 
   const geo = new THREE.PlaneGeometry(1, 1);
@@ -82,7 +90,7 @@ export function buildWetReflectionStreaks(): THREE.InstancedMesh {
   const mat = new THREE.MeshBasicMaterial({
     map: streakTex,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.6,
     blending: THREE.AdditiveBlending,
     depthWrite: false
   });
@@ -322,4 +330,25 @@ export class WeatherEffectsSystem {
       if (this.splashMesh.instanceColor) this.splashMesh.instanceColor.needsUpdate = true;
     }
   }
+}
+
+// A single instanced draw also grounds walkers on devices without shadow maps.
+export function buildContactShadows() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, "rgba(3,5,9,0.82)");
+  gradient.addColorStop(0.42, "rgba(3,5,9,0.43)");
+  gradient.addColorStop(1, "rgba(3,5,9,0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 64, 64);
+  const geometry = new THREE.PlaneGeometry(1.25, 1.05).rotateX(-Math.PI / 2);
+  const material = new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false
+  });
+  const shadows = new THREE.InstancedMesh(geometry, material, 48);
+  shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  shadows.frustumCulled = false;
+  return shadows;
 }
