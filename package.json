@@ -1,0 +1,24 @@
+{
+  "name": "reel-run-aakhri-show",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reel Run — Aakhri Show: A 3D cinematic narrative driving game set in Noorabad",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9"
+  }
+}
