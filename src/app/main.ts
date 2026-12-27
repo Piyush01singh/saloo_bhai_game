@@ -269,23 +269,13 @@ function bootstrap(): void {
         : "↑↓ / WS drive & reverse · ←→ / AD steer · Space handbrake · Enter / E exit";
       if (hTxt !== cache.hintText) { cache.hintText = hTxt; controlsHint.textContent = hTxt; }
 
-      // Cutscenes take priority over short, event-driven chase dialogue.
+      // Keep event-driven chase dialogue & audio triggers running with on-screen subtitles removed.
       const activeMg = app.getActiveMinigame();
-      const reaction = dialogue.update(snap, Boolean(meta.inTitle || meta.loading || currentScene || activeMg), meta.settings.volumeVoice * meta.settings.volumeMaster);
-      const line = currentScene ? currentScene.lines.find(
-        (l) => currentSceneElapsed >= l.startSec && currentSceneElapsed <= l.startSec + l.durationSec + 0.5
-      ) : reaction;
-      if (line) {
-        if (cache.subDisplay !== "block") { cache.subDisplay = "block"; subtitleBox.style.display = "block"; }
-        const cls = `subtitle-bar subtitle-size-${meta.settings.subtitleSize}`;
-        if (cls !== cache.subClass) { cache.subClass = cls; subtitleBox.className = cls; }
-        const showHi = meta.settings.subtitleLanguage === "hi" || meta.settings.subtitleLanguage === "both";
-        const showEn = meta.settings.subtitleLanguage === "en" || meta.settings.subtitleLanguage === "both";
-        const sHtml = `<div class="subtitle-speaker">${line.speakerHi} · ${line.speaker}${line.privateAudio ? " (Private Audio)" : ""}</div>${showHi ? `<div class="subtitle-hi">${line.hi}</div>` : ""}${showEn ? `<div class="subtitle-en">${line.en}</div>` : ""}`;
-        if (sHtml !== cache.subHtml) { cache.subHtml = sHtml; subtitleBox.innerHTML = sHtml; }
-      } else if (cache.subDisplay !== "none") {
+      dialogue.update(snap, Boolean(meta.inTitle || meta.loading || currentScene || activeMg), meta.settings.volumeVoice * meta.settings.volumeMaster);
+      if (cache.subDisplay !== "none") {
         cache.subDisplay = "none";
         cache.subHtml = "";
+        subtitleBox.innerHTML = "";
         subtitleBox.style.display = "none";
       }
 
