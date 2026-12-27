@@ -1,0 +1,600 @@
+import type {
+  ActionPreset,
+  CameraMode,
+  Lead,
+  SaveDTO,
+  SceneDef,
+  SettingsDTO,
+  SimulationSnapshot,
+  StartPreset
+} from "../contracts";
+import { ACTION_PRESETS, ALL_CHAPTERS, SCENES, START_PRESETS, assertValidContent } from "../../content";
+import { MissionRunner } from "../missions";
+import {
+  FixedClock,
+  createDefaultItemOwners,
+  createInitialPursuitState,
+  weatherToRainIntensity,
+  type SimCoreState
+} from "../simulation";
+import { seatAllParty, stepActorsSystem, tryBoardJeep, tryExitJeep } from "../systems/actors";
+import { applyPresetEffects, evaluateActionPreset } from "../systems/interactions";
+import { stepJeepPhysics, stepTrafficSystem } from "../systems/vehicles";
+import {
+  NOORABAD_BUILDINGS,
+  NOORABAD_PROTECTED_BAYS,
+  NOORABAD_SPEED_HUMPS,
+  createDefaultJeep,
+  createInitialActors,
+  createInitialTraffic,
+  createInitialWildlife,
+  stepWorldSystem
+} from "../systems/world";
+import { ProceduralAudio } from "../presentation/audio";
+import { InputController } from "../presentation/input";
+import { NoorabadRenderer } from "../presentation/renderer";
+
+export const CAMERA_MODES: CameraMode[] = ["chase", "orbit", "occupants", "foot", "viewfinder"];
+
+export interface GameAppCallbacks {
+  onSnapshot: (snap: SimulationSnapshot, meta: AppMeta) => void;
+  onSceneChange: (scene: SceneDef | null, elapsedSec: number) => void;
+  onToast: (message: string) => void;
+}
+
+export interface AppMeta {
+  chapterTitle: string;
+  chapterTitleHi: string;
+  chapterId: string;
+  stepId: string;
+  stepIndex: number;
+  totalSteps: number;
+  preset: ActionPreset | null;
+  evaluation: { ready: boolean; distance: number; missingReason?: string };
+  completedChapters: string[];
+  unlockedChapters: string[];
+  isReplay: boolean;
+  freeDrive: boolean;
+  inTitle: boolean;
+  settings: SettingsDTO;
+}
+
+export function createDefaultSettings(): SettingsDTO {
+  return {
+    schemaVersion: 1,
+    subtitleLanguage: "both",
+    subtitleSize: "medium",
+    qualityTier: "high",
+    adaptiveQuality: true,
+    reducedShake: false,
+    holdToFrame: true,
+    assistedInteractions: true,
+    volumeMaster: 0.7,
+    volumeAmbience: 0.6,
+    volumeVoice: 0.85,
+    keyBindings: {}
+  };
+}
+
+export class GameApp {
+  readonly runner: MissionRunner;
+  readonly clock = new FixedClock();
+  readonly audio = new ProceduralAudio();
+  readonly renderer = new NoorabadRenderer();
+  input: InputController | null = null;
+  state: SimCoreState;
+  settings: SettingsDTO = createDefaultSettings();
+  cameraMode: CameraMode = "chase";
+  inTitle = true;
+  freeDrive = false;
+  activeScene: SceneDef | null = null;
+  sceneElapsedSec = 0;
+  private rafId: number | null = null;
+  private lastMs = 0;
+  private safeCheckpoint: SaveDTO | null = null;
+  private activeMinigame: string | null = null;
+  private lastNearestToast = "";
+  private listeners: (() => void)[] = [];
+
+  constructor(viewport: HTMLElement, private callbacks: GameAppCallbacks) {
+    assertValidContent();
+    this.runner = new MissionRunner(ALL_CHAPTERS, ACTION_PRESETS);
+    this.state = this.buildSimFromStart(START_PRESETS[0], "kabir", ["meera", "raghu"]);
+    this.renderer.mount(viewport);
+    this.input = new InputController(viewport);
+    this.bindWindowEvents();
+  }
+
+  private bindWindowEvents(): void {
+    const onResize = () => this.renderer.resize(window.innerWidth, window.innerHeight);
+    const onVis = () => {
+      const hidden = document.visibilityState === "hidden";
+      this.clock.setSuspended(hidden);
+      this.audio.setPaused(hidden || this.clock.isPaused());
+    };
+    window.addEventListener("resize", onResize);
+    document.addEventListener("visibilitychange", onVis);
+    this.listeners.push(() => window.removeEventListener("resize", onResize));
+    this.listeners.push(() => document.removeEventListener("visibilitychange", onVis));
+  }
+
+  getActiveMinigame(): string | null {
+    return this.activeMinigame;
+  }
+
+  setActiveMinigame(id: string | null): void {
+    this.activeMinigame = id;
+  }
+
+  buildSimFromStart(start: StartPreset, lead: Lead, party: readonly Lead[]): SimCoreState {
+    const jeep = createDefaultJeep();
+    jeep.position = { ...start.jeepTransform.position };
+    jeep.yaw = start.jeepTransform.yaw;
+    jeep.seats = { ...start.seats };
+    jeep.handbrake = start.playerOnFoot ? 1 : 0;
+    if (start.jeepFlags) {
+      Object.assign(jeep, start.jeepFlags);
+    }
+
+    const actors = createInitialActors();
+    // Place lead & companions
+    const sim: SimCoreState = {
+      playerLead: lead,
+      playerOnFoot: start.playerOnFoot,
+      playerTransform: {
+        position: { ...start.playerTransform.position },
+        yaw: start.playerTransform.yaw
+      },
+      playerVelocity: { x: 0, y: 0, z: 0 },
+      playerCarrying: null,
+      firearmEquipped: false,
+      weather: start.weather,
+      timeLabel: start.timeLabel,
+      routeChoice: "none",
+      activeCellId: start.cellId,
+      loadedCells: [start.cellId, "naaz", "pharmacy"],
+      jeep,
+      actors,
+      traffic: createInitialTraffic(),
+      wildlife: createInitialWildlife(),
+      pursuit: createInitialPursuitState(),
+      itemOwners: { ...createDefaultItemOwners(), ...start.itemOwners },
+      facts: new Set(start.facts ?? []),
+      events: [],
+      worldSeed: 1994,
+      naazLettersLit: 4,
+      projectorMaskWidth: 0.65,
+      privateAudioUnlocked: false,
+      cinemaScreenState: "blank"
+    };
+
+    if (!start.playerOnFoot) {
+      seatAllParty(sim, lead, party);
+    } else {
+      const leadActor = sim.actors.find((a) => a.id === `lead.${lead}`);
+      if (leadActor) {
+        leadActor.inVehicle = false;
+        leadActor.seat = undefined;
+        leadActor.position = { ...start.playerTransform.position };
+        leadActor.yaw = start.playerTransform.yaw;
+        leadActor.pose = "stand";
+      }
+    }
+    return sim;
+  }
+
+  startLoop(): void {
+    this.lastMs = performance.now();
+    const tick = (nowMs: number) => {
+      const dtReal = (nowMs - this.lastMs) / 1000;
+      this.lastMs = nowMs;
+      const steps = this.clock.advance(dtReal);
+
+      for (let i = 0; i < steps; i++) {
+        this.stepSimulation(1 / 60);
+      }
+
+      const snap = this.createSnapshot();
+      this.renderer.render(snap, this.clock.getAlpha());
+      this.audio.update(snap);
+      this.callbacks.onSnapshot(snap, this.buildMeta());
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private stepSimulation(dt: number): void {
+    const inp = this.input?.consume();
+    if (!inp) return;
+
+    if (inp.pausePressed && !this.inTitle) {
+      this.togglePause();
+    }
+    if (this.inTitle) {
+      stepTrafficSystem(this.state, dt);
+      return;
+    }
+
+    if (inp.cameraCyclePressed) {
+      this.cycleCamera();
+    }
+    if (inp.lookDeltaX || inp.lookDeltaY) {
+      this.renderer.addOrbitDelta(inp.lookDeltaX, inp.lookDeltaY);
+    }
+
+    // Scene playback progression
+    if (this.activeScene) {
+      this.sceneElapsedSec += dt;
+      this.callbacks.onSceneChange(this.activeScene, this.sceneElapsedSec);
+      if (this.sceneElapsedSec >= this.activeScene.durationSec) {
+        this.completeActiveScene(false);
+      }
+      stepWorldSystem(this.state, dt);
+      return;
+    }
+
+    if (inp.interactPressed) {
+      this.audio.unlock();
+      this.handleInteractAction();
+    }
+
+    stepWorldSystem(this.state, dt);
+    stepJeepPhysics(this.state, {
+      dt,
+      input: inp,
+      colliders: NOORABAD_BUILDINGS,
+      bays: NOORABAD_PROTECTED_BAYS,
+      speedHumps: NOORABAD_SPEED_HUMPS
+    });
+    stepActorsSystem(this.state, inp, dt, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS);
+    stepTrafficSystem(this.state, dt);
+
+    // Auto-complete drive step once player arrives stopped with party + required items
+    const preset = this.runner.getCurrentPreset();
+    if (preset && preset.action === "drive" && !this.freeDrive) {
+      const ev = evaluateActionPreset(this.state, preset);
+      if (ev.ready) {
+        this.completeCurrentStep();
+      }
+    }
+  }
+
+  handleInteractAction(): void {
+    const preset = this.runner.getCurrentPreset();
+    if (preset && !this.freeDrive && preset.action !== "drive" && preset.action !== "scene") {
+      const ev = evaluateActionPreset(this.state, preset);
+      if (ev.ready) {
+        if (preset.minigame) {
+          this.activeMinigame = preset.minigame;
+          return;
+        }
+        this.completeCurrentStep();
+        return;
+      }
+    }
+
+    // Default contextual jeep board / exit
+    if (this.state.playerOnFoot) {
+      if (tryBoardJeep(this.state)) {
+        this.cameraMode = "chase";
+        this.callbacks.onToast("Boarded Jeep NB 04 2711");
+      } else if (preset && preset.zoneCenter && preset.action === "inspect") {
+        this.callbacks.onToast(evaluateActionPreset(this.state, preset).missingReason ?? "Walk closer");
+      }
+    } else {
+      if (tryExitJeep(this.state, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS)) {
+        this.cameraMode = "foot";
+        this.callbacks.onToast("On foot · E near door to board");
+      }
+    }
+  }
+
+  startChapter(chapterId: string, options?: { replay?: boolean }): void {
+    this.audio.unlock();
+    const ch = this.runner.getChapter(chapterId);
+    if (!ch) return;
+    const start = START_PRESETS.find((s) => s.id === ch.start) ?? START_PRESETS[0];
+
+    this.state = this.buildSimFromStart(start, ch.lead, ch.party);
+    this.freeDrive = false;
+    this.inTitle = false;
+    this.activeMinigame = null;
+    this.clock.setPaused(false);
+    this.audio.setPaused(false);
+    this.cameraMode = ch.lead === "meera" && ch.id === "naaz.wide" ? "viewfinder" : start.playerOnFoot ? "foot" : "chase";
+
+    this.runner.startChapter(chapterId, undefined, {
+      replay: options?.replay,
+      campaignBackup: options?.replay ? this.captureSaveSnapshot() : null
+    });
+    this.saveCheckpoint();
+    this.beginCurrentStepEffects();
+    this.callbacks.onToast(`${ch.title} started`);
+  }
+
+  startFreeDrive(): void {
+    this.audio.unlock();
+    this.freeDrive = true;
+    this.inTitle = false;
+    this.activeScene = null;
+    this.activeMinigame = null;
+    this.clock.setPaused(false);
+    this.audio.setPaused(false);
+    this.state = this.buildSimFromStart(START_PRESETS[0], "kabir", ["meera", "raghu"]);
+    seatAllParty(this.state, "kabir", ["meera", "raghu"]);
+    this.state.playerOnFoot = false;
+    this.state.jeep.handbrake = 0;
+    this.cameraMode = "chase";
+    this.callbacks.onToast("Free Drive · Explore Noorabad");
+  }
+
+  private beginCurrentStepEffects(): void {
+    const preset = this.runner.getCurrentPreset();
+    if (!preset) return;
+    if (preset.action === "scene" && preset.sceneId) {
+      const scene = SCENES.find((s) => s.id === preset.sceneId) ?? null;
+      if (scene) {
+        this.activeScene = scene;
+        this.sceneElapsedSec = 0;
+        if (scene.cameraPreset === "cinema_screen_blank") {
+          this.state.cinemaScreenState = "blank";
+        } else if (scene.cameraPreset === "film_match_cut") {
+          this.state.cinemaScreenState = "film_dev_insert";
+          this.audio.playTap();
+        } else if (scene.cameraPreset === "b2_screening_full") {
+          this.state.cinemaScreenState = "b2_full";
+          this.audio.playProjectorStart();
+        }
+        this.callbacks.onSceneChange(scene, 0);
+      }
+    }
+  }
+
+  completeActiveScene(skipped: boolean): void {
+    if (!this.activeScene) return;
+    const ended = this.activeScene;
+    this.activeScene = null;
+    this.sceneElapsedSec = 0;
+    this.callbacks.onSceneChange(null, 0);
+
+    if (ended.id === "scene.match_cut") {
+      this.state.cinemaScreenState = "credits";
+      this.state.jeep.mirrorTilted = true;
+      // Chapter 1 rule: real dash panel remains CLOSED!
+      this.state.jeep.dashOpen = false;
+    } else if (ended.id === "scene.river_confession") {
+      this.state.privateAudioUnlocked = true;
+    } else if (ended.id === "scene.b2_reveal") {
+      this.state.naazLettersLit = 0;
+      this.state.cinemaScreenState = "dark";
+    }
+
+    this.state.events.push({ type: "SceneEnded", sceneId: ended.id, skipped });
+    this.completeCurrentStep();
+  }
+
+  completeCurrentStep(): void {
+    const runnerState = this.runner.getState();
+    const step = this.runner.getCurrentStep();
+    const preset = this.runner.getCurrentPreset();
+    if (!step || !preset) return;
+
+    applyPresetEffects(this.state, preset);
+
+    // Chapter-specific physical state sync
+    if (step.id === "plate") {
+      this.state.jeep.plateInspected = true;
+    }
+    if (step.id === "strap") {
+      this.state.jeep.dryCaseHasSix = true;
+      seatAllParty(this.state, "kabir", ["meera", "raghu"]);
+    }
+    if (step.id === "take_two") {
+      this.state.jeep.mirrorTilted = false;
+      this.state.jeep.mirrorNotchPressed = true;
+      this.state.jeep.dashOpen = true;
+      this.audio.playLatch();
+    }
+    if (step.id === "repair") {
+      this.state.jeep.earthStrapTight = true;
+      this.state.jeep.starterReady = true;
+      this.state.jeep.bonnetOpen = false;
+      this.audio.playEngineStart();
+    }
+    if (step.id === "mask") {
+      this.state.projectorMaskWidth = 1.0;
+    }
+
+    this.activeMinigame = null;
+    const res = this.runner.handleEvent(
+      {
+        type: "ActionDone",
+        run: runnerState.run,
+        step: step.id,
+        attempt: runnerState.attempt,
+        route: this.state.routeChoice === "none" ? undefined : this.state.routeChoice
+      },
+      this.state.pursuit.active
+    );
+
+    if (res.advanced) {
+      if (step.checkpointAfter) {
+        this.saveCheckpoint();
+        this.callbacks.onToast("Checkpoint saved");
+      }
+      if (res.unlocked) {
+        this.callbacks.onToast(`Unlocked: ${res.unlocked}`);
+      }
+      if (res.finished) {
+        this.callbacks.onToast(`${runnerState.chapter?.title ?? "Chapter"} Complete!`);
+        if (runnerState.isReplay) {
+          this.runner.exitReplay();
+        }
+        this.inTitle = true;
+        return;
+      }
+      this.beginCurrentStepEffects();
+    } else if (this.state.pursuit.active) {
+      this.callbacks.onToast("Clear the active pursuit first!");
+    }
+  }
+
+  captureSaveSnapshot(): SaveDTO {
+    const rs = this.runner.getState();
+    return {
+      schemaVersion: 2,
+      arcId: rs.chapter?.arcId ?? "naaz",
+      chapterId: rs.chapter?.id ?? "naaz.forest",
+      chapterRevision: rs.chapter?.revision ?? 1,
+      nextStepId: this.runner.getSafeNextStepId() || "blank",
+      completedChapters: Array.from(rs.completedChapters),
+      unlockedChapters: Array.from(rs.unlockedChapters),
+      facts: Array.from(rs.facts),
+      checkpointId: rs.lastCheckpointStepIndex !== null ? this.runner.getSafeNextStepId() : null,
+      playerLead: this.state.playerLead,
+      playerOnFoot: this.state.playerOnFoot,
+      playerTransform: { position: { ...this.state.playerTransform.position }, yaw: this.state.playerTransform.yaw },
+      jeepTransform: { position: { ...this.state.jeep.position }, yaw: this.state.jeep.yaw },
+      jeepSeats: { ...this.state.jeep.seats },
+      jeepFlags: {
+        dashOpen: this.state.jeep.dashOpen,
+        earthStrapTight: this.state.jeep.earthStrapTight,
+        starterReady: this.state.jeep.starterReady,
+        plateInspected: this.state.jeep.plateInspected,
+        dryCaseHasSix: this.state.jeep.dryCaseHasSix,
+        dryCaseHasB2: this.state.jeep.dryCaseHasB2
+      },
+      itemOwners: { ...this.state.itemOwners },
+      weather: this.state.weather,
+      timeLabel: this.state.timeLabel,
+      worldSeed: this.state.worldSeed,
+      routeChoice: this.state.routeChoice,
+      savedAtIso: new Date().toISOString()
+    };
+  }
+
+  saveCheckpoint(): void {
+    this.safeCheckpoint = this.captureSaveSnapshot();
+  }
+
+  restoreCheckpoint(): void {
+    const cp = this.safeCheckpoint;
+    if (!cp) return;
+    this.state.playerLead = cp.playerLead;
+    this.state.playerOnFoot = cp.playerOnFoot;
+    this.state.playerTransform = { position: { ...cp.playerTransform.position }, yaw: cp.playerTransform.yaw };
+    this.state.jeep.position = { ...cp.jeepTransform.position };
+    this.state.jeep.yaw = cp.jeepTransform.yaw;
+    this.state.jeep.speed = 0;
+    this.state.jeep.seats = { ...cp.jeepSeats };
+    Object.assign(this.state.jeep, cp.jeepFlags);
+    this.state.itemOwners = { ...cp.itemOwners };
+    this.state.weather = cp.weather;
+    this.state.pursuit = createInitialPursuitState();
+    this.state.actors.forEach((a) => (a.injured = false));
+    this.state.wildlife.forEach((w) => {
+      w.injured = false;
+      w.rescueDispatched = false;
+    });
+    this.callbacks.onToast("Restored last safe checkpoint");
+  }
+
+  cycleCamera(): void {
+    const idx = (CAMERA_MODES.indexOf(this.cameraMode) + 1) % CAMERA_MODES.length;
+    this.cameraMode = CAMERA_MODES[idx];
+    this.renderer.resetOrbit();
+  }
+
+  togglePause(): void {
+    const next = !this.clock.isPaused();
+    this.clock.setPaused(next);
+    this.audio.setPaused(next);
+  }
+
+  private createSnapshot(): SimulationSnapshot {
+    const preset = this.runner.getCurrentPreset();
+    const nearestInteractable =
+      preset && !this.freeDrive && preset.action !== "scene"
+        ? {
+            id: preset.id,
+            label: preset.label,
+            labelHi: preset.labelHi,
+            distance: evaluateActionPreset(this.state, preset).distance
+          }
+        : null;
+
+    if (nearestInteractable && nearestInteractable.distance < 8 && preset?.id !== this.lastNearestToast) {
+      this.lastNearestToast = preset?.id ?? "";
+    }
+
+    return {
+      tick: this.clock.getTick(),
+      activeTimeSec: this.clock.getActiveTimeSec(),
+      paused: this.clock.isPaused(),
+      suspended: this.clock.isSuspended(),
+      weather: this.state.weather,
+      rainIntensity: weatherToRainIntensity(this.state.weather),
+      timeLabel: this.state.timeLabel,
+      routeChoice: this.state.routeChoice,
+      activeCellId: this.state.activeCellId,
+      loadedCells: this.state.loadedCells,
+      playerLead: this.state.playerLead,
+      playerOnFoot: this.state.playerOnFoot,
+      playerTransform: this.state.playerTransform,
+      playerVelocity: this.state.playerVelocity,
+      playerCarrying: this.state.playerCarrying,
+      firearmEquipped: this.state.firearmEquipped,
+      firearmAllowed: false,
+      firearmBlockedReason: null,
+      aimingAtProtected: false,
+      aimHitTarget: null,
+      jeep: this.state.jeep,
+      actors: this.state.actors,
+      traffic: this.state.traffic,
+      wildlife: this.state.wildlife,
+      pursuit: this.state.pursuit,
+      itemOwners: this.state.itemOwners,
+      facts: Array.from(this.state.facts),
+      lastEvents: this.state.events.splice(0, this.state.events.length),
+      cameraMode: this.cameraMode,
+      nearestInteractable,
+      naazLettersLit: this.state.naazLettersLit,
+      projectorMaskWidth: this.state.projectorMaskWidth,
+      privateAudioUnlocked: this.state.privateAudioUnlocked,
+      cinemaScreenState: this.state.cinemaScreenState
+    };
+  }
+
+  private buildMeta(): AppMeta {
+    const rs = this.runner.getState();
+    const preset = this.runner.getCurrentPreset();
+    const evaluation = preset
+      ? evaluateActionPreset(this.state, preset)
+      : { ready: false, distance: 0 };
+
+    return {
+      chapterTitle: this.freeDrive ? "Free Drive · Noorabad" : rs.chapter?.title ?? "Reel Run — Aakhri Show",
+      chapterTitleHi: this.freeDrive ? "मुक्त ड्राइव · नूराबाद" : rs.chapter?.titleHi ?? "आख़िरी शो",
+      chapterId: rs.chapter?.id ?? "",
+      stepId: this.runner.getCurrentStep()?.id ?? "",
+      stepIndex: rs.stepIndex,
+      totalSteps: rs.chapter?.steps.length ?? 0,
+      preset,
+      evaluation,
+      completedChapters: Array.from(rs.completedChapters),
+      unlockedChapters: Array.from(rs.unlockedChapters),
+      isReplay: rs.isReplay,
+      freeDrive: this.freeDrive,
+      inTitle: this.inTitle,
+      settings: this.settings
+    };
+  }
+
+  dispose(): void {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.listeners.forEach((fn) => fn());
+    this.input?.dispose();
+    this.audio.dispose();
+    this.renderer.dispose();
+  }
+}

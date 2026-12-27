@@ -1,164 +1,190 @@
-import type { CameraMode, SimulationSnapshot } from "../contracts";
-import { FixedClock, createDefaultItemOwners, createInitialPursuitState, weatherToRainIntensity, type SimCoreState } from "../simulation";
-import { stepActorsSystem, tryBoardJeep, tryExitJeep } from "../systems/actors";
-import { stepJeepPhysics, stepTrafficSystem } from "../systems/vehicles";
-import {
-  NOORABAD_BUILDINGS,
-  NOORABAD_PROTECTED_BAYS,
-  NOORABAD_SPEED_HUMPS,
-  createDefaultJeep,
-  createInitialActors,
-  createInitialTraffic,
-  createInitialWildlife,
-  stepWorldSystem
-} from "../systems/world";
-import { ProceduralAudio } from "../presentation/audio";
-import { InputController } from "../presentation/input";
-import { NoorabadRenderer } from "../presentation/renderer";
+import type { SceneDef, SimulationSnapshot } from "../contracts";
+import { ALL_CHAPTERS } from "../../content";
+import { GameApp, type AppMeta } from "./gameApp";
 import "../presentation/styles.css";
 
-const CAMERA_MODES: CameraMode[] = ["chase", "orbit", "occupants", "foot", "viewfinder"];
-
-function createPhase1State(): SimCoreState {
-  const jeep = createDefaultJeep();
-  jeep.handbrake = 0;
-  return {
-    playerLead: "kabir",
-    playerOnFoot: false,
-    playerTransform: { position: { ...jeep.position }, yaw: jeep.yaw },
-    playerVelocity: { x: 0, y: 0, z: 0 },
-    playerCarrying: null,
-    firearmEquipped: false,
-    weather: "rain",
-    timeLabel: "11:30 PM",
-    routeChoice: "none",
-    activeCellId: "naaz",
-    loadedCells: ["naaz", "pharmacy"],
-    jeep,
-    actors: createInitialActors(),
-    traffic: createInitialTraffic(),
-    wildlife: createInitialWildlife(),
-    pursuit: createInitialPursuitState(),
-    itemOwners: createDefaultItemOwners(),
-    facts: new Set<string>(),
-    events: [],
-    worldSeed: 1994,
-    naazLettersLit: 4,
-    projectorMaskWidth: 0.65,
-    privateAudioUnlocked: false,
-    cinemaScreenState: "blank"
-  };
-}
-
-function buildSnapshot(state: SimCoreState, clock: FixedClock, cameraMode: CameraMode): SimulationSnapshot {
-  return {
-    tick: clock.getTick(),
-    activeTimeSec: clock.getActiveTimeSec(),
-    paused: clock.isPaused(),
-    suspended: clock.isSuspended(),
-    weather: state.weather,
-    rainIntensity: weatherToRainIntensity(state.weather),
-    timeLabel: state.timeLabel,
-    routeChoice: state.routeChoice,
-    activeCellId: state.activeCellId,
-    loadedCells: state.loadedCells,
-    playerLead: state.playerLead,
-    playerOnFoot: state.playerOnFoot,
-    playerTransform: state.playerTransform,
-    playerVelocity: state.playerVelocity,
-    playerCarrying: state.playerCarrying,
-    firearmEquipped: state.firearmEquipped,
-    firearmAllowed: false,
-    firearmBlockedReason: null,
-    aimingAtProtected: false,
-    aimHitTarget: null,
-    jeep: state.jeep,
-    actors: state.actors,
-    traffic: state.traffic,
-    wildlife: state.wildlife,
-    pursuit: state.pursuit,
-    itemOwners: state.itemOwners,
-    facts: Array.from(state.facts),
-    lastEvents: state.events.splice(0, state.events.length),
-    cameraMode,
-    nearestInteractable: null,
-    naazLettersLit: state.naazLettersLit,
-    projectorMaskWidth: state.projectorMaskWidth,
-    privateAudioUnlocked: state.privateAudioUnlocked,
-    cinemaScreenState: state.cinemaScreenState
-  };
+function renderRouteMap(snap: SimulationSnapshot): string {
+  // Compact district SVG showing both Market (Sadar Bazaar) & Forest Bridge branches + connecting lane
+  const mapX = (wx: number) => 12 + ((wx + 12) / 176) * 96;
+  const mapY = (wz: number) => 78 - ((wz + 100) / 140) * 66;
+  const px = mapX(snap.playerOnFoot ? snap.playerTransform.position.x : snap.jeep.position.x);
+  const py = mapY(snap.playerOnFoot ? snap.playerTransform.position.z : snap.jeep.position.z);
+  return `
+    <svg viewBox="0 0 120 90">
+      <rect x="0" y="0" width="120" height="90" rx="6" fill="#0d1720"/>
+      <!-- Naaz -> Pharmacy -> Studio -->
+      <polyline points="${mapX(0)},${mapY(0)} ${mapX(0)},${mapY(26)} ${mapX(150)},${mapY(26)} ${mapX(150)},${mapY(-56)}" fill="none" stroke="#607d8b" stroke-width="2.5"/>
+      <!-- Market Route (Sadar Bazaar) -->
+      <polyline points="${mapX(150)},${mapY(-56)} ${mapX(0)},${mapY(-56)} ${mapX(0)},${mapY(0)}" fill="none" stroke="#eab44c" stroke-width="2" stroke-dasharray="3,2"/>
+      <!-- Forest Bridge Route -->
+      <polyline points="${mapX(150)},${mapY(-56)} ${mapX(150)},${mapY(-86)} ${mapX(0)},${mapY(-86)} ${mapX(0)},${mapY(-56)}" fill="none" stroke="#5cc98f" stroke-width="2"/>
+      <!-- Connecting lane -->
+      <line x1="${mapX(128)}" y1="${mapY(-56)}" x2="${mapX(128)}" y2="${mapY(-86)}" stroke="#9ab0bd" stroke-width="1.5"/>
+      <!-- Depot <-> Garage -->
+      <line x1="${mapX(62)}" y1="${mapY(26)}" x2="${mapX(62)}" y2="${mapY(-56)}" stroke="#607d8b" stroke-width="1.8"/>
+      <!-- Landmarks -->
+      <circle cx="${mapX(0)}" cy="${mapY(0)}" r="3.2" fill="#ff4838"/>
+      <circle cx="${mapX(150)}" cy="${mapY(24)}" r="2.6" fill="#d9c095"/>
+      <circle cx="${mapX(50)}" cy="${mapY(-28)}" r="2.5" fill="#4f8bc9"/>
+      <!-- Player Jeep -->
+      <circle cx="${px}" cy="${py}" r="3.6" fill="#ffffff" stroke="#ff4838" stroke-width="1.5"/>
+    </svg>
+  `;
 }
 
 function bootstrap(): void {
-  const app = document.getElementById("app")!;
-  app.innerHTML = `
+  const root = document.getElementById("app")!;
+  root.innerHTML = `
     <div id="viewport"></div>
-    <div class="hud-layer">
+    <div id="hud" class="hud-layer">
       <div class="hud-top">
-        <div class="hud-card objective-box">
-          <div class="objective-chapter">Phase 1 · Prove the Street · 11:30 PM</div>
-          <div class="objective-title">Naaz Cinema → Pharmacy Bend</div>
-          <div class="objective-sub">Drive left past the shuttered pharmacy. E boards/exits jeep, C cycles camera.</div>
+        <div class="hud-card objective-box" id="objCard">
+          <div class="objective-chapter" id="objChapter">Reel Run · 11:30 PM</div>
+          <div class="objective-title" id="objTitle">Aakhri Show</div>
+          <div class="objective-sub" id="objSub"></div>
         </div>
         <div class="hud-top-right">
-          <button id="camBtn" class="btn">Cam: Chase</button>
-          <button id="modeBtn" class="btn">Exit Jeep (E)</button>
+          <div class="hud-card mini-map" id="miniMap"></div>
+          <button id="pauseBtn" class="btn">Esc</button>
         </div>
       </div>
+
       <div class="hud-bottom">
+        <div id="subtitleBox" class="subtitle-bar" style="display:none"></div>
         <div class="hud-bottom-row">
           <div class="hud-card speed-gauge">
-            <span id="speedVal" class="speed-num">0</span>
-            <span class="speed-unit">km/h · NB 04 2711</span>
+            <span id="speedNum" class="speed-num">0</span>
+            <span id="speedMeta" class="speed-unit">km/h · NB 04 2711</span>
           </div>
-          <div class="touch-controls">
-            <div class="touch-group">
-              <button class="touch-btn" id="tLeft">◀</button>
-              <button class="touch-btn" id="tRight">▶</button>
-            </div>
-            <div class="touch-group">
-              <button class="touch-btn" id="tBrake">BRK</button>
-              <button class="touch-btn" id="tGas">GAS</button>
-            </div>
+          <button id="actionBtn" class="prompt-pill interactive" style="display:none">
+            <span class="key-cap">E</span><span id="actionLabel">Interact</span>
+          </button>
+          <div style="display:flex; gap:6px">
+            <button id="camBtn" class="btn">Cam</button>
+            <button id="hornBtn" class="btn">Horn</button>
+          </div>
+        </div>
+        <div class="touch-controls">
+          <div class="touch-group">
+            <button class="touch-btn" id="tLeft">◀</button>
+            <button class="touch-btn" id="tRight">▶</button>
+          </div>
+          <div class="touch-group">
+            <button class="touch-btn" id="tAction">E</button>
+            <button class="touch-btn" id="tBrake">BRK</button>
+            <button class="touch-btn" id="tGas">GAS</button>
           </div>
         </div>
       </div>
     </div>
+    <div id="toast" class="toast-banner" style="display:none"></div>
+    <div id="modalRoot"></div>
   `;
 
   const viewport = document.getElementById("viewport")!;
-  const renderer = new NoorabadRenderer();
-  renderer.mount(viewport);
-
-  const audio = new ProceduralAudio();
-  const input = new InputController(viewport);
-  const clock = new FixedClock();
-  const state = createPhase1State();
-  let cameraMode: CameraMode = "chase";
-
-  const speedEl = document.getElementById("speedVal")!;
+  const objChapter = document.getElementById("objChapter")!;
+  const objTitle = document.getElementById("objTitle")!;
+  const objSub = document.getElementById("objSub")!;
+  const miniMap = document.getElementById("miniMap")!;
+  const subtitleBox = document.getElementById("subtitleBox")!;
+  const speedNum = document.getElementById("speedNum")!;
+  const actionBtn = document.getElementById("actionBtn")!;
+  const actionLabel = document.getElementById("actionLabel")!;
+  const toastEl = document.getElementById("toast")!;
+  const modalRoot = document.getElementById("modalRoot")!;
   const camBtn = document.getElementById("camBtn")!;
-  const modeBtn = document.getElementById("modeBtn")!;
 
-  camBtn.addEventListener("click", () => {
-    audio.unlock();
-    const idx = (CAMERA_MODES.indexOf(cameraMode) + 1) % CAMERA_MODES.length;
-    cameraMode = CAMERA_MODES[idx];
-    camBtn.textContent = `Cam: ${cameraMode}`;
-  });
-  modeBtn.addEventListener("click", () => {
-    audio.unlock();
-    input.triggerAction("interact");
+  let toastTimer: number | null = null;
+  let currentScene: SceneDef | null = null;
+  let currentSceneElapsed = 0;
+  let lastModalSignature = "";
+
+  const showToast = (msg: string) => {
+    toastEl.textContent = msg;
+    toastEl.style.display = "block";
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      toastEl.style.display = "none";
+    }, 3200);
+  };
+
+  const app = new GameApp(viewport, {
+    onSceneChange(scene, elapsed) {
+      currentScene = scene;
+      currentSceneElapsed = elapsed;
+    },
+    onToast: showToast,
+    onSnapshot(snap, meta) {
+      objChapter.textContent = `${meta.chapterTitle} · ${snap.timeLabel}`;
+      if (meta.preset && !meta.freeDrive) {
+        objTitle.textContent = meta.preset.label;
+        const distTxt = meta.evaluation.distance > 2 ? ` · ${Math.round(meta.evaluation.distance)} m` : "";
+        objSub.textContent = `${meta.evaluation.missingReason ?? meta.preset.prompt}${distTxt}`;
+      } else {
+        objTitle.textContent = meta.freeDrive ? "Explore Noorabad" : "Naaz Cinema";
+        objSub.textContent = "Left-hand traffic · Pharmacy Bend · Sadar Bazaar · River Bridge";
+      }
+
+      miniMap.innerHTML = renderRouteMap(snap);
+      speedNum.textContent = `${Math.round(Math.abs(snap.jeep.speed) * 3.6)}`;
+      camBtn.textContent = `Cam: ${snap.cameraMode}`;
+
+      if (!meta.inTitle && meta.preset && meta.preset.action !== "drive" && meta.preset.action !== "scene" && meta.evaluation.ready) {
+        actionBtn.style.display = "flex";
+        actionLabel.textContent = meta.preset.label;
+      } else if (!meta.inTitle && snap.playerOnFoot) {
+        actionBtn.style.display = "flex";
+        actionLabel.textContent = "Board Jeep";
+      } else if (!meta.inTitle && Math.abs(snap.jeep.speed) < 0.8) {
+        actionBtn.style.display = "flex";
+        actionLabel.textContent = "Exit Jeep";
+      } else {
+        actionBtn.style.display = "none";
+      }
+
+      // Subtitle rendering
+      if (currentScene) {
+        const line = currentScene.lines.find(
+          (l) => currentSceneElapsed >= l.startSec && currentSceneElapsed <= l.startSec + l.durationSec + 0.5
+        );
+        if (line) {
+          subtitleBox.style.display = "block";
+          subtitleBox.innerHTML = `
+            <div class="subtitle-speaker">${line.speakerHi} · ${line.speaker}${line.privateAudio ? " (Private Audio)" : ""}</div>
+            <div class="subtitle-hi">${line.hi}</div>
+            <div class="subtitle-en">${line.en}</div>
+          `;
+        }
+      } else {
+        subtitleBox.style.display = "none";
+      }
+
+      // Modals (title / pause / scene skip / Phase 2 minigames)
+      const activeMg = app.getActiveMinigame();
+      const sig = `${meta.inTitle}|${snap.paused}|${currentScene?.id ?? ""}|${activeMg ?? ""}|${meta.unlockedChapters.join(",")}`;
+      if (sig !== lastModalSignature) {
+        lastModalSignature = sig;
+        renderOverlay(app, meta, snap, currentScene, activeMg, modalRoot);
+      }
+    }
   });
 
-  // Touch bindings
+  actionBtn.addEventListener("click", () => app.handleInteractAction());
+  camBtn.addEventListener("click", () => app.cycleCamera());
+  document.getElementById("pauseBtn")!.addEventListener("click", () => app.togglePause());
+  document.getElementById("hornBtn")!.addEventListener("click", () => {
+    app.audio.unlock();
+    app.audio.playHorn(true);
+  });
+
+  // Touch controls
   const bindHold = (id: string, key: "steer" | "throttle" | "brake", val: number) => {
     const el = document.getElementById(id)!;
     el.addEventListener("pointerdown", () => {
-      audio.unlock();
-      input.setTouchControl({ [key]: val });
+      app.audio.unlock();
+      app.input?.setTouchControl({ [key]: val });
     });
-    const clear = () => input.setTouchControl({ [key]: 0 });
+    const clear = () => app.input?.setTouchControl({ [key]: 0 });
     el.addEventListener("pointerup", clear);
     el.addEventListener("pointercancel", clear);
     el.addEventListener("pointerleave", clear);
@@ -167,59 +193,141 @@ function bootstrap(): void {
   bindHold("tRight", "steer", -1);
   bindHold("tGas", "throttle", 1);
   bindHold("tBrake", "brake", 1);
+  document.getElementById("tAction")!.addEventListener("click", () => app.handleInteractAction());
 
-  window.addEventListener("resize", () => renderer.resize(window.innerWidth, window.innerHeight));
-  document.addEventListener("visibilitychange", () => {
-    const hidden = document.visibilityState === "hidden";
-    clock.setSuspended(hidden);
-    audio.setPaused(hidden);
-  });
+  app.startLoop();
+}
 
-  let lastMs = performance.now();
-  const frame = (nowMs: number) => {
-    const dtReal = (nowMs - lastMs) / 1000;
-    lastMs = nowMs;
-    const steps = clock.advance(dtReal);
-
-    for (let i = 0; i < steps; i++) {
-      const inp = input.consume();
-      if (inp.cameraCyclePressed) {
-        const idx = (CAMERA_MODES.indexOf(cameraMode) + 1) % CAMERA_MODES.length;
-        cameraMode = CAMERA_MODES[idx];
-        camBtn.textContent = `Cam: ${cameraMode}`;
-      }
-      if (inp.lookDeltaX || inp.lookDeltaY) {
-        renderer.addOrbitDelta(inp.lookDeltaX, inp.lookDeltaY);
-      }
-      if (inp.interactPressed) {
-        audio.unlock();
-        if (state.playerOnFoot) {
-          tryBoardJeep(state);
-        } else {
-          tryExitJeep(state, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS);
-        }
-        modeBtn.textContent = state.playerOnFoot ? "Board Jeep (E)" : "Exit Jeep (E)";
-      }
-
-      stepWorldSystem(state, 1 / 60);
-      stepJeepPhysics(state, {
-        dt: 1 / 60,
-        input: inp,
-        colliders: NOORABAD_BUILDINGS,
-        bays: NOORABAD_PROTECTED_BAYS,
-        speedHumps: NOORABAD_SPEED_HUMPS
+function renderOverlay(
+  app: GameApp,
+  meta: AppMeta,
+  snap: SimulationSnapshot,
+  scene: SceneDef | null,
+  activeMg: string | null,
+  root: HTMLElement
+): void {
+  if (meta.inTitle) {
+    root.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="modal-card">
+          <div class="title-kicker">Noorabad · 11:30 PM · Arc 1</div>
+          <div class="title-hero">Reel Run — Aakhri Show</div>
+          <div class="title-hindi">रील रन — आख़िरी शो</div>
+          <p style="font-size:0.86rem; color:#c8d3da; line-height:1.45">
+            The last screening at Naaz Cinema goes blank on a shot of a forest bridge.
+            The red open-top jeep in the picture has Kabir's number plate: <strong>NB 04 2711</strong>.
+          </p>
+          <div class="chapter-list">
+            ${ALL_CHAPTERS.map((ch) => {
+              const unlocked = meta.unlockedChapters.includes(ch.id);
+              const done = meta.completedChapters.includes(ch.id);
+              return `
+                <button class="chapter-chip ${unlocked ? "" : "locked"}" data-ch="${ch.id}" ${unlocked ? "" : "disabled"}>
+                  <div style="font-size:0.7rem; color:${done ? "#4ad48f" : "#eab44c"}">${done ? "Completed" : unlocked ? "Ready" : "Locked"}</div>
+                  <div style="font-weight:700; font-size:0.86rem">${ch.title}</div>
+                  <div style="font-size:0.75rem; color:#b0bcc4">${ch.titleHi}</div>
+                </button>
+              `;
+            }).join("")}
+          </div>
+          <div class="modal-actions">
+            <button id="playCh1" class="btn btn-primary">Play Chapter 1</button>
+            <button id="freeDriveBtn" class="btn">Free Drive Noorabad</button>
+          </div>
+        </div>
+      </div>
+    `;
+    root.querySelector("#playCh1")?.addEventListener("click", () => app.startChapter("naaz.forest"));
+    root.querySelector("#freeDriveBtn")?.addEventListener("click", () => app.startFreeDrive());
+    root.querySelectorAll("[data-ch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = (btn as HTMLElement).dataset.ch!;
+        app.startChapter(id);
       });
-      stepActorsSystem(state, inp, 1 / 60, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS);
-      stepTrafficSystem(state, 1 / 60);
-    }
+    });
+    return;
+  }
 
-    const snap = buildSnapshot(state, clock, cameraMode);
-    renderer.render(snap, clock.getAlpha());
-    audio.update(snap);
-    speedEl.textContent = `${Math.round(Math.abs(snap.jeep.speed) * 3.6)}`;
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
+  if (snap.paused) {
+    root.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="modal-card">
+          <div class="title-kicker">Paused</div>
+          <div style="font-size:1.25rem; font-weight:700">${meta.chapterTitle}</div>
+          <div class="modal-actions">
+            <button id="resumeBtn" class="btn btn-primary">Resume</button>
+            <button id="cpBtn" class="btn">Restore Checkpoint</button>
+            <button id="titleBtn" class="btn">Main Menu</button>
+          </div>
+        </div>
+      </div>
+    `;
+    root.querySelector("#resumeBtn")?.addEventListener("click", () => app.togglePause());
+    root.querySelector("#cpBtn")?.addEventListener("click", () => {
+      app.restoreCheckpoint();
+      app.togglePause();
+    });
+    root.querySelector("#titleBtn")?.addEventListener("click", () => {
+      app.inTitle = true;
+      app.togglePause();
+    });
+    return;
+  }
+
+  if (scene) {
+    root.innerHTML = `
+      <div style="position:fixed; right:16px; bottom:110px; z-index:20;">
+        <button id="skipSceneBtn" class="btn btn-gold">Skip Scene ▸</button>
+      </div>
+    `;
+    root.querySelector("#skipSceneBtn")?.addEventListener("click", () => app.completeActiveScene(true));
+    return;
+  }
+
+  if (activeMg === "plate_compare") {
+    root.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="modal-card">
+          <div class="title-kicker">Inspect · Jeep Front</div>
+          <div style="font-size:1.2rem; font-weight:700">Number Plate NB 04 2711</div>
+          <div class="film-frame-box" style="text-align:center; font-family:monospace; font-size:1.5rem; letter-spacing:0.12em;">
+            <span style="border:2px solid #e8e4da; padding:8px 20px; display:inline-block; background:#e8e4da; color:#111; clip-path:polygon(10% 0, 100% 0, 100% 100%, 0 100%, 0 32%);">NB 04 2711</span>
+          </div>
+          <p style="font-size:0.84rem; color:#c8d3da">Even the chipped left corner matches the frame in Meera's camera.</p>
+          <div class="modal-actions">
+            <button id="mgDone" class="btn btn-primary">Confirm Match</button>
+          </div>
+        </div>
+      </div>
+    `;
+    root.querySelector("#mgDone")?.addEventListener("click", () => app.completeCurrentStep());
+    return;
+  }
+
+  if (activeMg === "six_and_clipping") {
+    root.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="modal-card">
+          <div class="title-kicker">Old Studio · Rewind Bench</div>
+          <div style="font-size:1.2rem; font-weight:700">Raat Ki Daak · 6 · Bridge to End</div>
+          <div class="film-frame-box">
+            <div style="color:#eab44c; font-weight:700; font-size:0.86rem;">NEWSPAPER CLIPPING</div>
+            <div style="font-weight:800; font-size:1.05rem; margin-top:4px;">STUNT DRIVER LOSES HIS NERVE</div>
+            <p style="font-size:0.8rem; color:#c8d3da; margin-top:6px;">
+              A jeep buried in a fruit stall. Someone drew a line around a sliver of white cloth at the edge of the frame.
+            </p>
+          </div>
+          <div class="modal-actions">
+            <button id="mgDone" class="btn btn-primary">Pocket Clipping & Take Reel Six</button>
+          </div>
+        </div>
+      </div>
+    `;
+    root.querySelector("#mgDone")?.addEventListener("click", () => app.completeCurrentStep());
+    return;
+  }
+
+  root.innerHTML = "";
 }
 
 bootstrap();
