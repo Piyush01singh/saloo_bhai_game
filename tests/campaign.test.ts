@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GameApp } from "../src/app/gameApp";
 import { hasSolidLineOfSight } from "../src/simulation";
-import { NOORABAD_BUILDINGS, NOORABAD_ROADS, NOORABAD_TRAFFIC_LANES } from "../src/systems/world";
+import { FOOTPATH_WALKER_SPECS, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS, NOORABAD_ROADS, NOORABAD_TRAFFIC_LANES } from "../src/systems/world";
 import { advancePursuitClock, registerConfirmedIncident } from "../src/systems/response";
 import { InputController } from "../src/presentation/input";
 
@@ -149,6 +149,37 @@ describe("Campaign and browser controls", () => {
     for(const {a,b,id} of [...segments,...NOORABAD_ROADS]) {
       expect(hasSolidLineOfSight({...a,y:1},{...b,y:1},NOORABAD_BUILDINGS),id).toBe(true);
     }
+  });
+
+  it("places bidirectional footpath walkers cleanly outside buildings and protected bays", () => {
+    app.startFreeDrive();
+    const walkers = app.state.actors.filter((a) => a.id.startsWith("walker."));
+    expect(walkers.length).toBeGreaterThanOrEqual(12);
+    expect(walkers.some((w) => w.position.x < 10 && Math.abs(w.position.z - 12) < 12)).toBe(true);
+
+    const before = new Map(walkers.map((w) => [w.id, { x: w.position.x, z: w.position.z }]));
+    const dirs = new Set(FOOTPATH_WALKER_SPECS.map((s) => s.dir));
+    expect(dirs.has(1) && dirs.has(-1)).toBe(true);
+
+    for (const w of walkers) {
+      for (const b of NOORABAD_BUILDINGS) {
+        const inside = w.position.x > b.bounds.minX && w.position.x < b.bounds.maxX &&
+          w.position.z > b.bounds.minZ && w.position.z < b.bounds.maxZ;
+        expect(inside, `${w.id} inside ${b.id}`).toBe(false);
+      }
+      for (const bay of NOORABAD_PROTECTED_BAYS) {
+        const inside = w.position.x > bay.bounds.minX && w.position.x < bay.bounds.maxX &&
+          w.position.z > bay.bounds.minZ && w.position.z < bay.bounds.maxZ;
+        expect(inside, `${w.id} inside ${bay.id}`).toBe(false);
+      }
+    }
+
+    for (let i = 0; i < 60; i++) tick();
+    const moved = walkers.filter((w) => {
+      const p = before.get(w.id)!;
+      return Math.hypot(w.position.x - p.x, w.position.z - p.z) > 0.25;
+    });
+    expect(moved.length).toBeGreaterThanOrEqual(walkers.length - 3);
   });
 
   it("cannot detain through a wall, and both services lose sight together", () => {

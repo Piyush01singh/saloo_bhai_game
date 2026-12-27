@@ -312,3 +312,297 @@ export function createCinemaScreenTexture(
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Phase 17 Mumbai Architectural Textures (procedural, crisp sRGB, zero external requests)
+ * 1) Colaba Causeway cream arched heritage shops with Marathi/English signs
+ * 2) Marine Drive Art Deco cream apartments with bold maroon horizontal bands
+ * 3) Worn striped Colaba canvas awnings
+ * 4) Dark asphalt painted speed humps (replaces flat yellow bar)
+ */
+export function createColabaFacadeTexture(): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+
+  // Weathered cream lime plaster base
+  ctx.fillStyle = "#dfd2b4";
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle monsoon patina streaks & grime gradients
+  const topGrime = ctx.createLinearGradient(0, 0, 0, 90);
+  topGrime.addColorStop(0, "rgba(42,36,28,0.48)");
+  topGrime.addColorStop(1, "rgba(42,36,28,0)");
+  ctx.fillStyle = topGrime;
+  ctx.fillRect(0, 0, w, 90);
+
+  const botGrime = ctx.createLinearGradient(0, h - 75, 0, h);
+  botGrime.addColorStop(0, "rgba(38,32,26,0)");
+  botGrime.addColorStop(1, "rgba(28,24,20,0.52)");
+  ctx.fillStyle = botGrime;
+  ctx.fillRect(0, h - 75, w, 75);
+
+  const bays = [
+    { hi: "सागर कॅफे", en: "SAGAR CAFE", shutter: "#2b4d47", lit: true },
+    { hi: "कोलाबा स्टोअर", en: "COLABA STORES", shutter: "#6e322b", lit: false },
+    { hi: "महाराष्ट्र फोटो", en: "MAHARASHTRA PHOTO", shutter: "#2b445e", lit: true },
+    { hi: "नूराबाद टेलर्स", en: "NOORABAD TAILORS", shutter: "#5c4a32", lit: true }
+  ];
+  const bayW = w / bays.length;
+
+  // Roofline parapet & molded cornice band
+  ctx.fillStyle = "#b5a382";
+  ctx.fillRect(0, 0, w, 24);
+  ctx.fillStyle = "#6e5c45";
+  ctx.fillRect(0, 24, w, 6);
+  // Horizontal floor belt course
+  ctx.fillStyle = "#baa886";
+  ctx.fillRect(0, 238, w, 16);
+  ctx.fillStyle = "#6b5944";
+  ctx.fillRect(0, 254, w, 6);
+
+  bays.forEach((b, i) => {
+    const x0 = i * bayW;
+    const cx = x0 + bayW / 2;
+
+    // Cream heritage stone pilaster dividers
+    ctx.fillStyle = "#c9ba98";
+    ctx.fillRect(x0, 24, 18, h - 24);
+    ctx.fillRect(x0 + bayW - 18, 24, 18, h - 24);
+
+    // Upper floor arched colonnade window + warm backlit interior
+    ctx.fillStyle = "#4d3d2e";
+    ctx.beginPath();
+    ctx.arc(cx, 128, 56, Math.PI, 0);
+    ctx.lineTo(cx + 56, 214);
+    ctx.lineTo(cx - 56, 214);
+    ctx.closePath();
+    ctx.fill();
+
+    const winGrad = ctx.createLinearGradient(cx, 80, cx, 210);
+    if (i % 3 === 1) {
+      winGrad.addColorStop(0, "#1d2a33");
+      winGrad.addColorStop(1, "#2f414d");
+    } else {
+      winGrad.addColorStop(0, "#ffcf82");
+      winGrad.addColorStop(0.65, "#c9853c");
+      winGrad.addColorStop(1, "#5c361a");
+    }
+    ctx.fillStyle = winGrad;
+    ctx.beginPath();
+    ctx.arc(cx, 128, 46, Math.PI, 0);
+    ctx.lineTo(cx + 46, 206);
+    ctx.lineTo(cx - 46, 206);
+    ctx.closePath();
+    ctx.fill();
+
+    // Window mullions + wrought-iron balcony railing
+    ctx.fillStyle = "#2b241d";
+    ctx.fillRect(cx - 2, 82, 4, 124);
+    ctx.fillRect(cx - 46, 138, 92, 4);
+    ctx.fillStyle = "#1c2224";
+    ctx.fillRect(x0 + 26, 178, bayW - 52, 6);
+    ctx.fillRect(x0 + 26, 210, bayW - 52, 5);
+    for (let rx = x0 + 34; rx < x0 + bayW - 30; rx += 14) {
+      ctx.fillRect(rx, 178, 3, 34);
+    }
+
+    // Heritage dark wood / green louvered side shutters
+    ctx.fillStyle = "#2d4d42";
+    ctx.fillRect(cx - 72, 108, 18, 94);
+    ctx.fillRect(cx + 54, 108, 18, 94);
+
+    // Marathi + English shop fascia signboard
+    const signBg = i % 2 === 0 ? "#1f3e3b" : "#6b2429";
+    ctx.fillStyle = signBg;
+    ctx.fillRect(x0 + 20, 268, bayW - 40, 56);
+    ctx.strokeStyle = "#e8cf95";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x0 + 24, 272, bayW - 48, 48);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#ffe6a8";
+    ctx.font = '700 22px "Noto Sans Devanagari", "Segoe UI", sans-serif';
+    ctx.fillText(b.hi, cx, 288);
+    ctx.fillStyle = "#f2ead8";
+    ctx.font = '600 13px "Segoe UI", sans-serif';
+    ctx.fillText(b.en, cx, 309);
+
+    // Ground-floor recessed arched shop bay
+    ctx.fillStyle = "#261f1a";
+    ctx.beginPath();
+    ctx.arc(cx, 392, 74, Math.PI, 0);
+    ctx.lineTo(cx + 74, h);
+    ctx.lineTo(cx - 74, h);
+    ctx.closePath();
+    ctx.fill();
+
+    if (b.lit) {
+      const shopGrad = ctx.createLinearGradient(cx, 332, cx, h);
+      shopGrad.addColorStop(0, "#ffe4ad");
+      shopGrad.addColorStop(0.55, "#b37435");
+      shopGrad.addColorStop(1, "#3b2719");
+      ctx.fillStyle = shopGrad;
+      ctx.fillRect(cx - 64, 344, 128, h - 348);
+      // Warm interior tube bar
+      ctx.fillStyle = "#fff7de";
+      ctx.fillRect(cx - 42, 350, 84, 6);
+    } else {
+      // Closed corrugated metal shutter
+      ctx.fillStyle = b.shutter;
+      ctx.fillRect(cx - 64, 342, 128, h - 344);
+      ctx.fillStyle = "rgba(0,0,0,0.22)";
+      for (let sy = 350; sy < h; sy += 10) {
+        ctx.fillRect(cx - 64, sy, 128, 3);
+      }
+    }
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export function createMarineDriveDecoTexture(): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+
+  // Warm cream Art Deco stucco
+  ctx.fillStyle = "#e6dbc1";
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle sea-salt weathering at base & top
+  const wash = ctx.createLinearGradient(0, 0, 0, 60);
+  wash.addColorStop(0, "rgba(48,40,34,0.34)");
+  wash.addColorStop(1, "rgba(48,40,34,0)");
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, w, 60);
+
+  // Iconic Marine Drive bold MAROON horizontal bands!
+  const bandColor = "#6e2230";
+  const bands = [14, 118, 224, 330, 488];
+  for (const by of bands) {
+    ctx.fillStyle = bandColor;
+    ctx.fillRect(0, by, w, by === 14 || by === 488 ? 16 : 12);
+    ctx.fillStyle = "#f2ead6";
+    ctx.fillRect(0, by - 3, w, 3);
+  }
+
+  // Stepped Art Deco vertical central rib fins
+  for (const fx of [250, 762]) {
+    ctx.fillStyle = "#d4c6a6";
+    ctx.fillRect(fx, 0, 12, h);
+    ctx.fillStyle = bandColor;
+    ctx.fillRect(fx + 4, 0, 4, h);
+  }
+
+  // 3 apartment floors x 4 wide streamlined horizontal windows
+  const rowYs = [42, 148, 254];
+  for (let r = 0; r < rowYs.length; r++) {
+    const ry = rowYs[r];
+    for (let c = 0; c < 4; c++) {
+      const wx = 34 + c * 250;
+      const ww = 186;
+      const wh = 62;
+      const isLit = (r * 3 + c * 5) % 4 !== 0;
+
+      // Recessed window box
+      ctx.fillStyle = "#261d1c";
+      ctx.fillRect(wx, ry, ww, wh);
+      ctx.fillStyle = isLit ? "#ffd591" : "#223442";
+      ctx.fillRect(wx + 4, ry + 4, ww - 8, wh - 8);
+      if (isLit) {
+        const g = ctx.createLinearGradient(wx, ry, wx, ry + wh);
+        g.addColorStop(0, "rgba(255,244,214,0.8)");
+        g.addColorStop(1, "rgba(180,106,48,0.6)");
+        ctx.fillStyle = g;
+        ctx.fillRect(wx + 4, ry + 4, ww - 8, wh - 8);
+      }
+      // Streamlined Art Deco horizontal grille bars
+      ctx.fillStyle = "#3a2325";
+      ctx.fillRect(wx, ry + 20, ww, 3);
+      ctx.fillRect(wx, ry + 40, ww, 3);
+      ctx.fillRect(wx + ww / 2 - 2, ry, 4, wh);
+    }
+  }
+
+  // Ground-floor pillared promenade colonnade
+  ctx.fillStyle = "#3a2626";
+  ctx.fillRect(0, 356, w, 130);
+  for (let c = 0; c < 6; c++) {
+    const px = c * 170;
+    ctx.fillStyle = "#d9ccb0";
+    ctx.fillRect(px, 344, 34, 146);
+    ctx.fillStyle = bandColor;
+    ctx.fillRect(px, 344, 34, 12);
+    const warmBay = ctx.createLinearGradient(px + 34, 360, px + 34, 486);
+    warmBay.addColorStop(0, "#4f3a2a");
+    warmBay.addColorStop(0.6, "#2c221d");
+    warmBay.addColorStop(1, "#1a1718");
+    ctx.fillStyle = warmBay;
+    ctx.fillRect(px + 34, 356, 136, 130);
+    if (c % 2 === 0) {
+      ctx.fillStyle = "rgba(255,214,142,0.58)";
+      ctx.fillRect(px + 68, 378, 68, 56);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export function createAwningTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  for (let i = 0; i < 8; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "#7a2c2b" : "#cfc2a3";
+    ctx.fillRect(i * 32, 0, 32, 128);
+  }
+  const grime = ctx.createLinearGradient(0, 0, 0, 128);
+  grime.addColorStop(0, "rgba(0,0,0,0.45)");
+  grime.addColorStop(0.7, "rgba(0,0,0,0.12)");
+  grime.addColorStop(1, "rgba(0,0,0,0.38)");
+  ctx.fillStyle = grime;
+  ctx.fillRect(0, 0, 256, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createSpeedHumpTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#2b2f36";
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = "#c9982c";
+  for (let x = -32; x < 288; x += 48) {
+    ctx.beginPath();
+    ctx.moveTo(x, 64);
+    ctx.lineTo(x + 22, 0);
+    ctx.lineTo(x + 38, 0);
+    ctx.lineTo(x + 16, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.repeat.set(3, 1);
+  return tex;
+}

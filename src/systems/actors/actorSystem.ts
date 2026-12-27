@@ -17,6 +17,7 @@ import {
   rightFromYaw,
   wrapAngle
 } from "../../simulation";
+import { FOOTPATH_WALKER_SPECS } from "../world/noorabad";
 
 export const PLAYER_RADIUS = 0.42;
 export const WALK_SPEED = 2.9;
@@ -300,6 +301,41 @@ export function stepActorsSystem(
       porter.pose = "walk";
       porter.position.x = -4.2 + Math.sin(porter.breathPhase * 0.14) * 1.4;
       porter.yaw = Math.cos(porter.breathPhase * 0.14) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+    }
+  }
+
+  // Phase 17: Step continuous bidirectional footpath walkers across ALL city blocks
+  for (const spec of FOOTPATH_WALKER_SPECS) {
+    const w = state.actors.find((a) => a.id === spec.id);
+    if (!w || w.injured) continue;
+    const distJeep = distXZ(w.position, state.jeep.position);
+    if (distJeep < 3.2) {
+      w.pose = "stand";
+      w.velocity = { x: 0, y: 0, z: 0 };
+      continue;
+    }
+    w.pose = "walk";
+    const span = Math.max(0.5, spec.max - spec.min);
+    const cur = spec.axis === "x" ? w.position.x : w.position.z;
+    const curDir = spec.axis === "x"
+      ? (Math.sin(w.yaw) >= 0 ? 1 : -1)
+      : (Math.cos(w.yaw) >= 0 ? 1 : -1);
+    let next = cur + curDir * spec.speed * dt;
+    let nextDir = curDir;
+    if (next >= spec.max) { next = spec.max; nextDir = -1; }
+    else if (next <= spec.min) { next = spec.min; nextDir = 1; }
+    // Keep strictly on raised footpath (never drift into road/bay)
+    next = clamp(next, spec.min, spec.min + span);
+    if (spec.axis === "x") {
+      w.position.x = next;
+      w.position.z = spec.fixedCoord;
+      w.yaw = nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      w.velocity = { x: nextDir * spec.speed, y: 0, z: 0 };
+    } else {
+      w.position.x = spec.fixedCoord;
+      w.position.z = next;
+      w.yaw = nextDir > 0 ? 0 : Math.PI;
+      w.velocity = { x: 0, y: 0, z: nextDir * spec.speed };
     }
   }
 }

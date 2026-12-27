@@ -578,8 +578,102 @@ export function createInitialActors(): ActorState[] {
       gazeYaw: 0,
       gazePitch: 0,
       expression: "warm"
-    }
+    },
+    ...createAmbientWalkers()
   ];
+}
+
+export interface FootpathWalkerSpec {
+  id: string;
+  axis: "x" | "z";
+  fixedCoord: number;
+  min: number;
+  max: number;
+  startPos: number;
+  dir: 1 | -1;
+  speed: number;
+  gender: ActorState["gender"];
+  ageGroup: ActorState["ageGroup"];
+  height: number;
+  build: ActorState["build"];
+  skinTone: string;
+  garmentColor: string;
+  garmentSecondary: string;
+  name: string;
+  nameHi: string;
+}
+
+/**
+ * Phase 17: Continuous bidirectional footpath walkers across ALL Noorabad blocks.
+ * Zero clipping with buildings, roads, or protected sleeping bays.
+ */
+export const FOOTPATH_WALKER_SPECS: readonly FootpathWalkerSpec[] = [
+  // Spawn / Naaz Cinema plaza (immediately visible right at spawn!)
+  { id: "walker.naaz_w1", axis: "z", fixedCoord: -5.8, min: 7, max: 19, startPos: 16.5, dir: -1, speed: 1.25, gender: "woman", ageGroup: "young_adult", height: 1.63, build: "slim", skinTone: "#bf8862", garmentColor: "#9c3b4c", garmentSecondary: "#ebd09c", name: "Commuter", nameHi: "राहगीर" },
+  { id: "walker.naaz_e1", axis: "z", fixedCoord: 5.9, min: 7, max: 19, startPos: 13.5, dir: 1, speed: 1.15, gender: "man", ageGroup: "older", height: 1.72, build: "average", skinTone: "#996744", garmentColor: "#5c4d3e", garmentSecondary: "#2e3136", name: "Shopkeeper", nameHi: "दुकानदार" },
+  { id: "walker.naaz_front_w", axis: "x", fixedCoord: 19.6, min: -18, max: -7, startPos: -10.5, dir: -1, speed: 1.18, gender: "man", ageGroup: "young_adult", height: 1.75, build: "average", skinTone: "#ad7650", garmentColor: "#355c7d", garmentSecondary: "#252c36", name: "Student", nameHi: "छात्र" },
+
+  // Colaba Causeway / Pharmacy Bend north footpath (strictly opposite south sleeping bays!)
+  { id: "walker.colaba_1", axis: "x", fixedCoord: 19.4, min: 16, max: 52, startPos: 19, dir: 1, speed: 1.32, gender: "woman", ageGroup: "adult", height: 1.62, build: "average", skinTone: "#b57e58", garmentColor: "#2d6a62", garmentSecondary: "#e2be76", name: "Colaba shopper", nameHi: "खरीदार" },
+  { id: "walker.colaba_2", axis: "x", fixedCoord: 20.3, min: 16, max: 52, startPos: 42, dir: -1, speed: 1.12, gender: "man", ageGroup: "adult", height: 1.74, build: "broad", skinTone: "#966341", garmentColor: "#c4943e", garmentSecondary: "#383530", name: "Office worker", nameHi: "कर्मचारी" },
+
+  // Marine Drive / Depot-Studio Road (both ways, clear of protected bays!)
+  { id: "walker.artdeco_n1", axis: "x", fixedCoord: 19.4, min: 70, max: 114, startPos: 76, dir: 1, speed: 1.28, gender: "man", ageGroup: "young_adult", height: 1.77, build: "slim", skinTone: "#b8825b", garmentColor: "#486b8a", garmentSecondary: "#2a2d33", name: "Evening walker", nameHi: "शाम का यात्री" },
+  { id: "walker.artdeco_n2", axis: "x", fixedCoord: 20.3, min: 70, max: 114, startPos: 105, dir: -1, speed: 1.1, gender: "woman", ageGroup: "young_adult", height: 1.64, build: "slim", skinTone: "#c48d68", garmentColor: "#7a4475", garmentSecondary: "#e6d2b5", name: "Evening walker", nameHi: "शाम की यात्री" },
+  { id: "walker.depot_s1", axis: "x", fixedCoord: 32.6, min: 54, max: 96, startPos: 60, dir: 1, speed: 1.22, gender: "man", ageGroup: "older", height: 1.7, build: "average", skinTone: "#8f5f3e", garmentColor: "#8a7a64", garmentSecondary: "#3b3a36", name: "Elder", nameHi: "बुज़ुर्ग" },
+  { id: "walker.depot_s2", axis: "x", fixedCoord: 33.4, min: 54, max: 96, startPos: 88, dir: -1, speed: 1.18, gender: "woman", ageGroup: "adult", height: 1.61, build: "average", skinTone: "#a9734d", garmentColor: "#a64c32", garmentSecondary: "#e0c59b", name: "Local resident", nameHi: "निवासी" },
+
+  // Raghu Motors Lane (east footpath, clear of garage & road!)
+  { id: "walker.lane_1", axis: "z", fixedCoord: 67.6, min: -46, max: 14, startPos: -8, dir: 1, speed: 1.2, gender: "man", ageGroup: "adult", height: 1.73, build: "average", skinTone: "#9f6b48", garmentColor: "#465e4c", garmentSecondary: "#2e3136", name: "Mechanic", nameHi: "मिस्त्री" },
+  { id: "walker.lane_2", axis: "z", fixedCoord: 68.5, min: -46, max: 14, startPos: -28, dir: -1, speed: 1.15, gender: "woman", ageGroup: "young_adult", height: 1.65, build: "slim", skinTone: "#ba835d", garmentColor: "#386b8f", garmentSecondary: "#e8d8b7", name: "Resident", nameHi: "निवासी" },
+
+  // Sadar Bazaar north footpath (both ways!)
+  { id: "walker.bazaar_1", axis: "x", fixedCoord: -61.8, min: 16, max: 110, startPos: 34, dir: 1, speed: 1.26, gender: "woman", ageGroup: "adult", height: 1.62, build: "average", skinTone: "#ac7752", garmentColor: "#b8553d", garmentSecondary: "#eed5a6", name: "Market shopper", nameHi: "खरीदार" },
+  { id: "walker.bazaar_2", axis: "x", fixedCoord: -62.9, min: 16, max: 110, startPos: 86, dir: -1, speed: 1.16, gender: "man", ageGroup: "older", height: 1.71, build: "average", skinTone: "#915e3d", garmentColor: "#6e5c4a", garmentSecondary: "#32302d", name: "Vendor", nameHi: "व्यापारी" },
+
+  // Marine Drive coastal/riverfront promenade (both ways beside sea wall!)
+  { id: "walker.prom_1", axis: "x", fixedCoord: -91.2, min: 10, max: 62, startPos: 22, dir: 1, speed: 1.05, gender: "woman", ageGroup: "young_adult", height: 1.64, build: "slim", skinTone: "#bf8862", garmentColor: "#2d5d8c", garmentSecondary: "#ecd8b8", name: "Promenade stroller", nameHi: "टहलती यात्री" },
+  { id: "walker.prom_2", axis: "x", fixedCoord: -92.1, min: 10, max: 62, startPos: 52, dir: -1, speed: 1.08, gender: "man", ageGroup: "adult", height: 1.76, build: "average", skinTone: "#a4704a", garmentColor: "#753542", garmentSecondary: "#2c3138", name: "Promenade stroller", nameHi: "टहलते यात्री" },
+
+  // Station Road west footpath (both ways!)
+  { id: "walker.west_1", axis: "z", fixedCoord: -27.8, min: -22, max: 32, startPos: 2, dir: 1, speed: 1.24, gender: "man", ageGroup: "young_adult", height: 1.74, build: "average", skinTone: "#a8724c", garmentColor: "#426b6e", garmentSecondary: "#2b2f36", name: "Station commuter", nameHi: "यात्री" }
+];
+
+function createAmbientWalkers(): ActorState[] {
+  return FOOTPATH_WALKER_SPECS.map((s, idx) => {
+    const pos = s.axis === "x"
+      ? { x: s.startPos, y: 0.14, z: s.fixedCoord }
+      : { x: s.fixedCoord, y: 0.14, z: s.startPos };
+    const yaw = s.axis === "x"
+      ? (s.dir > 0 ? Math.PI / 2 : -Math.PI / 2)
+      : (s.dir > 0 ? 0 : Math.PI);
+    return {
+      id: s.id,
+      role: "adult_pedestrian",
+      name: s.name,
+      nameHi: s.nameHi,
+      protected: false,
+      position: pos,
+      yaw,
+      velocity: { x: 0, y: 0, z: 0 },
+      pose: "walk",
+      breathPhase: idx * 0.7,
+      breathRate: 0.25 + (idx % 3) * 0.02,
+      height: s.height,
+      build: s.build,
+      skinTone: s.skinTone,
+      garmentColor: s.garmentColor,
+      garmentSecondary: s.garmentSecondary,
+      garmentType: s.gender === "woman" ? "salwar_kameez" : "shirt_trousers",
+      gender: s.gender,
+      ageGroup: s.ageGroup,
+      inVehicle: false,
+      injured: false,
+      gazeYaw: 0,
+      gazePitch: 0,
+      expression: "neutral"
+    };
+  });
 }
 
 export function createInitialTraffic(): TrafficVehicleState[] {

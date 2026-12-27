@@ -5,6 +5,7 @@ import {
   createBrickTexture,
   createCinemaScreenTexture,
   createSignTexture,
+  createSpeedHumpTexture,
   createWetAsphaltTexture
 } from "./textures";
 
@@ -104,14 +105,18 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     root.add(dashes);
   }
 
-  // Batched Indian painted speed humps (1 draw call!)
-  const humpMat = new THREE.MeshStandardMaterial({ color: "#d6a42b", roughness: 0.72 });
+  // Batched Indian dark-asphalt painted speed humps (grounded look, 1 draw call!)
+  const humpMat = new THREE.MeshStandardMaterial({
+    map: createSpeedHumpTexture(),
+    roughness: 0.78,
+    metalness: 0.05
+  });
   const humpGeo = new THREE.BoxGeometry(1, 1, 1);
   const humpsMesh = new THREE.InstancedMesh(humpGeo, humpMat, NOORABAD_SPEED_HUMPS.length);
   NOORABAD_SPEED_HUMPS.forEach((h, i) => {
-    dashTmp.position.set(h.position.x, h.height * 0.35, h.position.z);
+    dashTmp.position.set(h.position.x, h.height * 0.28, h.position.z);
     dashTmp.rotation.set(0, h.yaw, 0);
-    dashTmp.scale.set(h.width, h.height, h.length);
+    dashTmp.scale.set(h.width, Math.min(0.11, h.height), h.length);
     dashTmp.updateMatrix();
     humpsMesh.setMatrixAt(i, dashTmp.matrix);
   });
