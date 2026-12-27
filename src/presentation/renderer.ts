@@ -3,7 +3,7 @@ import type { SceneDef, QualityTier, RendererPort, SimulationSnapshot } from "..
 import { jeepObstructsView } from "../systems/actors";
 import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
 import { GltfCastLibrary, selectCastModelForActor, updateGltfHumanRig, type GltfHumanRig } from "./gltfCast";
-import { buildContactShadows, WeatherEffectsSystem, buildNightCityEnvMap, buildWetReflectionStreaks } from "./effects";
+import { buildContactShadows, WeatherEffectsSystem, ImpactEffectsSystem, buildNightCityEnvMap, buildWetReflectionStreaks } from "./effects";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
   applyJeepEnvMap,
@@ -25,6 +25,8 @@ export class NoorabadRenderer implements RendererPort {
   private contactShadows = buildContactShadows();
   private contactMatrix = new THREE.Matrix4();
   private weatherFx = new WeatherEffectsSystem();
+  private impactFx = new ImpactEffectsSystem();
+  private seenInjuredEntities = new Set<string>();
   private envMapTex: THREE.Texture | null = null;
   private humanRigs = new Map<string, HumanRig | GltfHumanRig>();
   private trafficMeshes = new Map<string, THREE.Group>();
@@ -109,7 +111,7 @@ export class NoorabadRenderer implements RendererPort {
     this.env = buildNoorabadEnvironment();
     this.scene.add(this.env.root);
     this.scene.add(buildWetReflectionStreaks());
-    this.scene.add(this.weatherFx.group, this.contactShadows);
+    this.scene.add(this.weatherFx.group, this.impactFx.group, this.contactShadows);
 
     this.jeepVis = buildJeepVisual();
     this.scene.add(this.jeepVis.root);
@@ -307,6 +309,14 @@ export class NoorabadRenderer implements RendererPort {
       if (!rig.root.visible) continue;
       if ("isGltf" in rig) {
         visibleCast++;
+        if (actor.injured && !actor.protected && actor.impactTime !== undefined) {
+          if (!this.seenInjuredEntities.has(actor.id)) {
+            this.seenInjuredEntities.add(actor.id);
+            this.impactFx.spawnImpact(actor.position, actor.impactVel);
+          }
+        } else if (!actor.injured) {
+          this.seenInjuredEntities.delete(actor.id);
+        }
         if (!bridge && actor.pose !== "sit" && this.contactShadows.count < this.contactShadows.instanceMatrix.count) {
           const pos = actor.position;
           this.contactMatrix.makeTranslation(pos.x, Math.max(0.059, pos.y + 0.008), pos.z);
@@ -400,7 +410,7 @@ export class NoorabadRenderer implements RendererPort {
       }
     }
 
-    // Sync wildlife
+    // Sync wildlife (articulated Chital deer diagonal quadruped gait + realistic hit tumble/splay!)
     for (const w of snapshot.wildlife) {
       let mesh = this.wildlifeMeshes.get(w.id);
       if (!mesh) {
@@ -408,9 +418,63 @@ export class NoorabadRenderer implements RendererPort {
         this.wildlifeMeshes.set(w.id, mesh);
         this.scene.add(mesh);
       }
-      mesh.position.set(w.position.x, 0, w.position.z);
+      mesh.position.set(w.position.x, w.position.y, w.position.z);
       mesh.rotation.y = w.yaw;
-      mesh.rotation.z = w.injured ? Math.PI / 2 : 0;
+      if (w.kind === "deer") {
+        if (w.injured) {
+          if (!this.seenInjuredEntities.has(w.id)) {
+            this.seenInjuredEntities.add(w.id);
+            this.impactFx.spawnImpact(w.position, w.impactVel);
+          }
+        } else {
+          this.seenInjuredEntities.delete(w.id);
+        }
+        const bodyRig = mesh.getObjectByName("deerBodyRig");
+        const neck = mesh.getObjectByName("deerNeck");
+        const legFL = mesh.getObjectByName("legFL");
+        const legFR = mesh.getObjectByName("legFR");
+        const legBL = mesh.getObjectByName("legBL");
+        const legBR = mesh.getObjectByName("legBR");
+        const legFLL = mesh.getObjectByName("legFLLower");
+        const legFRL = mesh.getObjectByName("legFRLower");
+        const legBLL = mesh.getObjectByName("legBLLower");
+        const legBRL = mesh.getObjectByName("legBRLower");
+
+        if (w.injured) {
+          const tImp = w.impactTime ?? 1.2;
+          const easeFall = 1 - Math.pow(1 - Math.min(1, tImp / 0.45), 2);
+          mesh.rotation.z = easeFall * (Math.PI / 2);
+          mesh.rotation.x = w.impactVel ? (1 - easeFall) * 0.45 : 0;
+          if (bodyRig) bodyRig.position.y = Math.max(-0.55, -0.46 * easeFall);
+          if (neck) neck.rotation.x = 0.85 * easeFall;
+          if (legFL) legFL.rotation.x = -0.55 * easeFall;
+          if (legFR) legFR.rotation.x = 0.42 * easeFall;
+          if (legBL) legBL.rotation.x = 0.58 * easeFall;
+          if (legBR) legBR.rotation.x = -0.4 * easeFall;
+        } else {
+          mesh.rotation.z = 0;
+          mesh.rotation.x = 0;
+          // Graceful Chital diagonal quadruped gait (FL+BR in phase, FR+BL opposite)
+          const stride = w.crossing ? Math.sin(w.phase * 3.1) : Math.sin(w.phase * 0.5) * 0.04;
+          const opp = -stride;
+          if (bodyRig) bodyRig.position.y = Math.abs(stride) * 0.032;
+          if (neck) neck.rotation.x = 0.46 + (w.crossing ? Math.sin(w.phase * 3.1) * 0.05 : Math.sin(w.phase * 0.7) * 0.14);
+          if (legFL) legFL.rotation.x = stride * 0.46;
+          if (legBR) legBR.rotation.x = stride * 0.44;
+          if (legFR) legFR.rotation.x = opp * 0.46;
+          if (legBL) legBL.rotation.x = opp * 0.44;
+          if (legFLL) legFLL.rotation.x = Math.max(0, -stride) * 0.5;
+          if (legFRL) legFRL.rotation.x = Math.max(0, -opp) * 0.5;
+          if (legBLL) legBLL.rotation.x = Math.max(0, stride) * 0.45;
+          if (legBRL) legBRL.rotation.x = Math.max(0, opp) * 0.45;
+          if (this.contactShadows.count < this.contactShadows.instanceMatrix.count) {
+            this.contactMatrix.makeTranslation(w.position.x, 0.059, w.position.z);
+            this.contactShadows.setMatrixAt(this.contactShadows.count++, this.contactMatrix);
+          }
+        }
+      } else {
+        mesh.rotation.z = w.injured ? Math.PI / 2 : 0;
+      }
     }
 
     // Sync pursuit units
@@ -564,7 +628,7 @@ export class NoorabadRenderer implements RendererPort {
       for (const cg of this.env.cullGroups) cg.group.visible = true;
     }
 
-    // Rain streaks, batched tyre spray & ground rain splash rings
+    // Rain streaks, batched tyre spray, impact burst & ground rain splash rings
     this.env.updateRain(dt, snapshot.rainIntensity, this.lastCamTarget);
     this.weatherFx.update(
       dt,
@@ -575,6 +639,7 @@ export class NoorabadRenderer implements RendererPort {
       this.lastCamTarget,
       this.camera.position
     );
+    this.impactFx.update(dt, this.camera.position);
 
     const profRenderStart = performance.now();
     this.renderer.render(this.scene, this.camera);
@@ -618,6 +683,7 @@ export class NoorabadRenderer implements RendererPort {
     this.contactShadows.material.map?.dispose();
     this.contactShadows.material.dispose();
     this.contactShadows.dispose();
+    this.impactFx.dispose();
     this.humanRigs.clear();
     this.trafficMeshes.clear();
     this.wildlifeMeshes.clear();

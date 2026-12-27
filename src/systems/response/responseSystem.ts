@@ -464,6 +464,101 @@ export function advancePursuitClock(
   return "active";
 }
 
+function launchFromJeepImpact(
+  jeep: SimCoreState["jeep"],
+  targetPos: Vec3,
+  isDeer: boolean
+): { vel: Vec3; spin: number; initialPos: Vec3 } {
+  const spd = Math.abs(jeep.speed);
+  const dirSign = jeep.speed >= 0 ? 1 : -1;
+  const fwdX = Math.sin(jeep.yaw) * dirSign;
+  const fwdZ = Math.cos(jeep.yaw) * dirSign;
+  const rightX = Math.cos(jeep.yaw);
+  const rightZ = -Math.sin(jeep.yaw);
+
+  const dx = targetPos.x - jeep.position.x;
+  const dz = targetPos.z - jeep.position.z;
+  const side = dx * rightX + dz * rightZ >= 0 ? 1 : -1;
+
+  // Searle-informed vehicle-to-body momentum transfer: forward projection + slight hood wrap loft + side deflection
+  const fwdLaunch = clamp(spd * (isDeer ? 0.68 : 0.74), 2.4, 12.5);
+  const lateralDeflect = side * clamp(spd * 0.24 + 1.25, 1.4, 3.6);
+  const loftVy = clamp(spd * (isDeer ? 0.34 : 0.28) + (isDeer ? 1.6 : 1.15), 1.9, 5.2);
+
+  // Move slightly clear of the bumper immediately so the body never rides inside the grille
+  const initialPos: Vec3 = {
+    x: jeep.position.x + fwdX * 1.95 + rightX * side * (isDeer ? 0.75 : 0.9),
+    y: isDeer ? 0.38 : 0.32,
+    z: jeep.position.z + fwdZ * 1.95 + rightZ * side * (isDeer ? 0.75 : 0.9)
+  };
+  return {
+    vel: {
+      x: fwdX * fwdLaunch + rightX * lateralDeflect,
+      y: loftVy,
+      z: fwdZ * fwdLaunch + rightZ * lateralDeflect
+    },
+    spin: side * clamp(spd * 0.65 + 2.2, 2.8, 9.5),
+    initialPos
+  };
+}
+
+function stepEntityImpact(
+  entity: { position: Vec3; yaw: number; impactVel?: Vec3; impactSpin?: number; impactTime?: number },
+  dt: number,
+  radius: number,
+  colliders: readonly BuildingCollider[],
+  bays: readonly ProtectedBay[]
+): void {
+  if (!entity.impactVel) return;
+  entity.impactTime = (entity.impactTime ?? 0) + dt;
+  const v = entity.impactVel;
+  const GRAVITY = -9.81;
+  const ASPHALT_MU = 0.66; // Wet asphalt sliding drag coefficient
+
+  v.y += GRAVITY * dt;
+  entity.position.x += v.x * dt;
+  entity.position.y += v.y * dt;
+  entity.position.z += v.z * dt;
+
+  // Ground contact: damped bounce & Coulomb friction slide
+  if (entity.position.y <= 0) {
+    entity.position.y = 0;
+    if (v.y < -1.1) {
+      v.y = -v.y * 0.24;
+      v.x *= 0.82;
+      v.z *= 0.82;
+      entity.impactSpin = (entity.impactSpin ?? 0) * 0.68;
+    } else {
+      v.y = 0;
+      const horiz = Math.hypot(v.x, v.z);
+      if (horiz > 0.08) {
+        const decel = ASPHALT_MU * 9.81 * dt;
+        const scale = Math.max(0, horiz - decel) / horiz;
+        v.x *= scale;
+        v.z *= scale;
+        entity.impactSpin = (entity.impactSpin ?? 0) * Math.max(0, 1 - dt * 5.2);
+      } else {
+        entity.impactVel = undefined;
+        entity.impactSpin = 0;
+      }
+    }
+  }
+
+  // Clamp cleanly against solid walls and protected children's bays
+  for (const c of colliders) {
+    const hit = resolveCircleAABBXZ(entity.position, radius, c.bounds);
+    if (hit.hit) {
+      entity.position.x = hit.x;
+      entity.position.z = hit.z;
+      v.x *= -0.25;
+      v.z *= -0.25;
+    }
+  }
+  const safe = clampAgainstProtectedBays(entity.position, radius, bays);
+  entity.position.x = safe.x;
+  entity.position.z = safe.z;
+}
+
 export function stepResponseSystem(
   state: SimCoreState,
   input: InputState,
@@ -526,32 +621,83 @@ export function stepResponseSystem(
   if (!state.playerOnFoot && Math.abs(state.jeep.speed) > 2.2) {
     for (const actor of state.actors) {
       if (actor.inVehicle || actor.role === "lead" || actor.injured) continue;
-      if (distXZ(state.jeep.position, actor.position) < 1.85) {
+      if (distXZ(state.jeep.position, actor.position) < 1.95) {
         if (guardDamageAllowed(state, actor, "vehicle")) {
+          const launch = launchFromJeepImpact(state.jeep, actor.position, false);
+          let safeStart = launch.initialPos;
+          for (const c of colliders) {
+            const hit = resolveCircleAABBXZ(safeStart, 0.45, c.bounds);
+            if (hit.hit) { safeStart.x = hit.x; safeStart.z = hit.z; }
+          }
+          safeStart = clampAgainstProtectedBays(safeStart, 0.45, bays);
           actor.injured = true;
           actor.pose = "injure";
-          // Clear, non-graphic response: move adult safely out of bumper path + tactile jeep thump/slowdown
-          const dx = actor.position.x - state.jeep.position.x;
-          const dz = actor.position.z - state.jeep.position.z;
-          const rightX = Math.cos(state.jeep.yaw);
-          const rightZ = -Math.sin(state.jeep.yaw);
-          const side = dx * rightX + dz * rightZ >= 0 ? 1 : -1;
-          let safePos: Vec3 = {
-            x: state.jeep.position.x + rightX * side * 2.25,
-            y: 0,
-            z: state.jeep.position.z + rightZ * side * 2.25
-          };
-          for (const c of colliders) {
-            const hit = resolveCircleAABBXZ(safePos, 0.45, c.bounds);
-            if (hit.hit) { safePos.x = hit.x; safePos.z = hit.z; }
-          }
-          safePos = clampAgainstProtectedBays(safePos, 0.45, bays);
-          actor.position = safePos;
+          actor.position = safeStart;
+          actor.impactVel = launch.vel;
+          actor.impactSpin = launch.spin;
+          actor.impactTime = 0;
           state.jeep.speed *= 0.62;
-          state.jeep.suspensionVel -= 1.25;
+          state.jeep.suspensionVel -= 1.45;
+          state.jeep.pitch = clamp(state.jeep.pitch + 0.032, -0.095, 0.095);
           registerConfirmedIncident(state, actor.id, "adult", "vehicle", tick, actor.position);
         }
       }
+    }
+
+    // Deer vehicle collision detection: realistic knockback, tumble, rescue & police pursuit!
+    for (const w of state.wildlife) {
+      if (w.kind !== "deer" || w.injured) continue;
+      if (distXZ(state.jeep.position, w.position) < 2.15) {
+        const launch = launchFromJeepImpact(state.jeep, w.position, true);
+        let safeStart = launch.initialPos;
+        for (const c of colliders) {
+          const hit = resolveCircleAABBXZ(safeStart, 0.55, c.bounds);
+          if (hit.hit) { safeStart.x = hit.x; safeStart.z = hit.z; }
+        }
+        safeStart = clampAgainstProtectedBays(safeStart, 0.55, bays);
+        w.injured = true;
+        w.rescueDispatched = true;
+        w.position = safeStart;
+        w.impactVel = launch.vel;
+        w.impactSpin = launch.spin;
+        w.impactTime = 0;
+        state.jeep.speed *= 0.56;
+        state.jeep.suspensionVel -= 1.85;
+        state.jeep.pitch = clamp(state.jeep.pitch + 0.045, -0.095, 0.095);
+        registerConfirmedIncident(state, w.id, "deer", "vehicle", tick, w.position);
+      }
+    }
+  }
+
+  // Advance post-impact ballistic flight, ground bounce & wet-asphalt slide for injured adults and deer
+  for (const actor of state.actors) {
+    if (actor.injured && actor.impactVel) {
+      stepEntityImpact(actor, dt, 0.45, colliders, bays);
+    }
+  }
+  for (const w of state.wildlife) {
+    if (w.injured && w.impactVel) {
+      stepEntityImpact(w, dt, 0.55, colliders, bays);
+    }
+  }
+
+  // Original fictional Old Studio / Film Industry District rival chase trigger
+  // (Strictly preserves the 2-vehicle cap: reuses single pursuit jeep, zero real-world criminal figures!)
+  if (
+    !state.playerOnFoot &&
+    !state.facts.has("studio_rival_triggered") &&
+    state.jeep.position.x >= 122 &&
+    state.jeep.position.x <= 165 &&
+    state.jeep.position.z >= 6 &&
+    state.jeep.position.z <= 40 &&
+    Math.abs(state.jeep.speed) > 1.5
+  ) {
+    state.facts.add("studio_rival_triggered");
+    if (!state.pursuit.active) {
+      startQuickPursuit(state, tick, { x: state.jeep.position.x - 20, y: 0, z: state.jeep.position.z });
+    } else {
+      state.pursuit.stars = Math.min(MAX_STARS, Math.max(state.pursuit.stars, 2));
+      ensureSinglePoliceUnit(state, state.pursuit.stars, state.jeep.position);
     }
   }
 

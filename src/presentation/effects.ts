@@ -352,3 +352,169 @@ export function buildContactShadows() {
   shadows.frustumCulled = false;
   return shadows;
 }
+
+interface ImpactDroplet {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  scale: number;
+}
+
+/**
+ * Pooled wet-asphalt impact mark & crimson mist burst (2 draw calls total).
+ * Triggered strictly on unprotected adult or deer vehicle collisions; NEVER on protected children.
+ */
+export class ImpactEffectsSystem {
+  readonly group = new THREE.Group();
+  private decalMesh: THREE.InstancedMesh;
+  private burstMesh: THREE.InstancedMesh;
+  private decalCount = 0;
+  private readonly maxDecals = 24;
+  private droplets: ImpactDroplet[] = [];
+  private dummy = new THREE.Object3D();
+  private tmpColor = new THREE.Color();
+
+  constructor() {
+    const dCanvas = document.createElement("canvas");
+    dCanvas.width = dCanvas.height = 128;
+    const dctx = dCanvas.getContext("2d")!;
+    // Organic irregular wet crimson puddle / scuff mark on dark asphalt
+    const baseGrad = dctx.createRadialGradient(64, 64, 6, 64, 64, 52);
+    baseGrad.addColorStop(0, "rgba(110, 10, 18, 0.88)");
+    baseGrad.addColorStop(0.55, "rgba(78, 8, 14, 0.62)");
+    baseGrad.addColorStop(1, "rgba(50, 4, 8, 0)");
+    dctx.fillStyle = baseGrad;
+    dctx.beginPath();
+    dctx.ellipse(64, 64, 48, 36, 0.25, 0, Math.PI * 2);
+    dctx.fill();
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + (i % 2) * 0.35;
+      const dist = 28 + (i % 3) * 11;
+      const r = 6 + (i % 4) * 2.8;
+      dctx.fillStyle = "rgba(92, 9, 16, 0.72)";
+      dctx.beginPath();
+      dctx.arc(64 + Math.cos(a) * dist, 64 + Math.sin(a) * dist * 0.8, r, 0, Math.PI * 2);
+      dctx.fill();
+    }
+    const decalGeo = new THREE.PlaneGeometry(1.55, 1.35).rotateX(-Math.PI / 2);
+    const decalMat = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(dCanvas),
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false
+    });
+    this.decalMesh = new THREE.InstancedMesh(decalGeo, decalMat, this.maxDecals);
+    this.decalMesh.count = 0;
+    this.decalMesh.frustumCulled = false;
+    this.group.add(this.decalMesh);
+
+    const dropCount = 48;
+    const dropGeo = new THREE.PlaneGeometry(0.24, 0.24);
+    const dropMat = new THREE.MeshBasicMaterial({
+      map: createSoftMistTexture(),
+      color: "#a81320",
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    this.burstMesh = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
+    this.burstMesh.frustumCulled = false;
+    for (let i = 0; i < dropCount; i++) {
+      this.droplets.push({ active: false, life: 0, maxLife: 0.5, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, scale: 0.001 });
+      this.dummy.position.set(0, -10, 0);
+      this.dummy.scale.setScalar(0.001);
+      this.dummy.updateMatrix();
+      this.burstMesh.setMatrixAt(i, this.dummy.matrix);
+      this.burstMesh.setColorAt(i, new THREE.Color(1, 1, 1));
+    }
+    this.burstMesh.visible = false;
+    this.group.add(this.burstMesh);
+  }
+
+  spawnImpact(pos: { x: number; y: number; z: number }, vel?: { x: number; y: number; z: number }): void {
+    // 1. Place persistent asphalt mark under impact zone (cycles ring buffer cleanly)
+    const idx = this.decalCount % this.maxDecals;
+    this.dummy.position.set(pos.x, 0.064, pos.z);
+    this.dummy.rotation.set(0, (this.decalCount * 1.9) % (Math.PI * 2), 0);
+    const scale = 0.85 + (this.decalCount % 3) * 0.16;
+    this.dummy.scale.set(scale, 1, scale * 0.9);
+    this.dummy.updateMatrix();
+    this.decalMesh.setMatrixAt(idx, this.dummy.matrix);
+    this.decalCount++;
+    this.decalMesh.count = Math.min(this.maxDecals, this.decalCount);
+    this.decalMesh.instanceMatrix.needsUpdate = true;
+
+    // 2. Emit short crimson impact droplet burst following collision momentum
+    const baseVx = (vel?.x ?? 0) * 0.35;
+    const baseVz = (vel?.z ?? 0) * 0.35;
+    let spawned = 0;
+    for (let i = 0; i < this.droplets.length && spawned < 16; i++) {
+      const p = this.droplets[i];
+      if (p.active) continue;
+      const a = Math.random() * Math.PI * 2;
+      const spread = 0.8 + Math.random() * 2.8;
+      p.active = true;
+      p.life = 0;
+      p.maxLife = 0.36 + Math.random() * 0.32;
+      p.x = pos.x + (Math.random() - 0.5) * 0.3;
+      p.y = Math.max(0.55, pos.y + 0.5);
+      p.z = pos.z + (Math.random() - 0.5) * 0.3;
+      p.vx = baseVx + Math.cos(a) * spread;
+      p.vy = 1.4 + Math.random() * 2.8;
+      p.vz = baseVz + Math.sin(a) * spread;
+      p.scale = 0.75 + Math.random() * 1.1;
+      spawned++;
+    }
+  }
+
+  update(dt: number, camPos: THREE.Vector3): void {
+    let anyActive = false;
+    for (let i = 0; i < this.droplets.length; i++) {
+      const p = this.droplets[i];
+      if (!p.active) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        this.dummy.position.set(0, -10, 0);
+        this.dummy.scale.setScalar(0.001);
+        this.dummy.updateMatrix();
+        this.burstMesh.setMatrixAt(i, this.dummy.matrix);
+        continue;
+      }
+      anyActive = true;
+      p.vy -= 9.8 * dt;
+      p.x += p.vx * dt;
+      p.y = Math.max(0.08, p.y + p.vy * dt);
+      p.z += p.vz * dt;
+      const t = p.life / p.maxLife;
+      const fade = Math.max(0, 1 - t * t);
+      this.dummy.position.set(p.x, p.y, p.z);
+      this.dummy.lookAt(camPos);
+      this.dummy.scale.setScalar(p.scale * (0.6 + t * 0.9));
+      this.dummy.updateMatrix();
+      this.burstMesh.setMatrixAt(i, this.dummy.matrix);
+      this.tmpColor.setRGB(fade, fade * 0.9, fade * 0.9);
+      this.burstMesh.setColorAt(i, this.tmpColor);
+    }
+    this.burstMesh.visible = anyActive;
+    if (anyActive) {
+      this.burstMesh.instanceMatrix.needsUpdate = true;
+      if (this.burstMesh.instanceColor) this.burstMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    this.decalMesh.geometry.dispose();
+    (this.decalMesh.material as THREE.MeshBasicMaterial).map?.dispose();
+    (this.decalMesh.material as THREE.Material).dispose();
+    this.burstMesh.geometry.dispose();
+    (this.burstMesh.material as THREE.Material).dispose();
+  }
+}

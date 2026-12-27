@@ -512,8 +512,27 @@ export function updateGltfHumanRig(
   }
 
   if (actor.injured) {
-    rig.modelRoot.rotation.set(0, 0, Math.PI / 2);
-    rig.modelRoot.position.set(0, 0.16, 0);
+    // Realistic knockback tumble -> grounded side-rest animation (never snaps straight through floor)
+    const tImp = actor.impactTime ?? 1.2;
+    const fallBlend = Math.min(1, tImp / 0.48);
+    const easeFall = 1 - Math.pow(1 - fallBlend, 2);
+    const spinRoll = actor.impactVel
+      ? (actor.impactSpin ?? 2.4) * Math.min(tImp, 0.7) * 0.85
+      : 0;
+    rig.mixer.stopAllAction();
+    rig.currentClip = null;
+    resetRigToRestPose(rig);
+    rig.modelRoot.rotation.set(
+      -0.35 * (1 - easeFall),
+      spinRoll * 0.45,
+      easeFall * (Math.PI / 2)
+    );
+    rig.modelRoot.position.set(0, Math.max(0.14, 0.14 + (1 - easeFall) * 0.25), 0);
+    // Natural splayed limbs on impact & rest
+    if (b.upperArmL) b.upperArmL.rotateZ(-0.55 * easeFall);
+    if (b.upperArmR) b.upperArmR.rotateZ(0.45 * easeFall);
+    if (b.lowerLegL) b.lowerLegL.rotateX(0.32 * easeFall);
+    if (b.lowerLegR) b.lowerLegR.rotateX(-0.18 * easeFall);
     return;
   }
 

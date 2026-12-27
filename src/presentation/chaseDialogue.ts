@@ -3,6 +3,7 @@ import type { PursuitState, SimulationSnapshot } from "../contracts";
 
 export type ScenarioId =
   | "police_arrival"
+  | "studio_rival"
   | "pedestrian_accident"
   | "entering_forest"
   | "deer_injury"
@@ -18,6 +19,7 @@ export interface ScenarioMeta {
 
 export const SCENARIO_LIST: readonly ScenarioMeta[] = [
   { id: "police_arrival", label: "Police arrival", labelHi: "पुलिस आगमन", hint: "When police join a pursuit" },
+  { id: "studio_rival", label: "Studio rival chase", labelHi: "स्टूडियो प्रतिद्वंद्वी पीछा", hint: "Fictional rival boss Vikram Rawat near Old Studio" },
   { id: "pedestrian_accident", label: "Pedestrian accident", labelHi: "राहगीर हादसा", hint: "Respectful call for help" },
   { id: "entering_forest", label: "Entering forest", labelHi: "जंगल प्रवेश", hint: "Driving into the forest bridge road" },
   { id: "deer_injury", label: "Deer injury", labelHi: "हिरण घायल", hint: "Wildlife rescue alert" },
@@ -25,12 +27,22 @@ export const SCENARIO_LIST: readonly ScenarioMeta[] = [
   { id: "escape", label: "Escape", labelHi: "बच निकले", hint: "When pursuit clears" }
 ];
 
+// Original fictional masala-cinema lines written for Kabir & fictional rival Vikram Rawat.
+// Zero real-world criminal names/threats, zero celebrity voice cloning, zero copyrighted movie quotes.
 export const SCENARIO_LINES: Record<ScenarioId, readonly (readonly [string, string])[]> = {
   police_arrival: [
     ["अरे, दो टिकट माँगे थे। पूरी बारात आ गई!", "I asked for two tickets. They sent a whole wedding procession!"],
     ["रघु, पीछे देख — नीली-लाल बत्ती अपने ही नाम की लग रही है।", "Raghu, look back — those red and blue lights have our name on them."],
     ["सीट बेल्ट बाँध लो, मीरा। आज सीधा मोड़ नहीं मिलने वाला।", "Hold tight, Meera. We aren't getting an easy turn tonight."],
-    ["चाय ठंडी होने से पहले निकलना होगा — पीछे से सीटी बज गई।", "We have to move before the chai cools — sirens are right behind us."]
+    ["चाय ठंडी होने से पहले निकलना होगा — पीछे से सीटी बज गई।", "We have to move before the chai cools — sirens are right behind us."],
+    ["वादा किया था शो पूरा होगा, तो आज स्टीयरिंग मेरा हाथ नहीं छोड़ेगा।", "I promised this reel finishes tonight, so my hands aren't leaving this wheel."],
+    ["नूराबाद की सड़कें छोटी हैं, पर हौसला पूरा सिनेमास्कोप है!", "Noorabad's lanes are narrow, but our courage is pure CinemaScope!"]
+  ],
+  studio_rival: [
+    ["विक्रम रावत — रेडियो पर: ओल्ड स्टूडियो की रील मेरी है, जीप यहीं रोक लो!", "Vikram Rawat (radio): That Old Studio reel belongs to me — pull the jeep over now!"],
+    ["कबीर: रावत, परदा मेरे बाप ने भी उठाया था — असली प्रिंट ऐसे नहीं छीन पाओगे।", "Kabir: Rawat, my father lit that screen first — you're not stealing the original print."],
+    ["विक्रम रावत — रेडियो पर: हर गेट बंद है, इस बार शहर से बाहर नहीं जाओगे।", "Vikram Rawat (radio): Every gate's watched — you won't take this print past the studio."],
+    ["कबीर: स्क्रिप्ट लिखना बंद करो रावत — आज क्लाइमैक्स सड़क पर होगा!", "Kabir: Stop writing the script, Rawat — tonight's climax happens on the road!"]
   ],
   pedestrian_accident: [
     ["रुकिए, पहले मदद बुलाओ! किसी को चोट लगी है — एम्बुलेंस चाहिए।", "Stop, call for help first! Someone is hurt — get an ambulance here."],
@@ -54,13 +66,15 @@ export const SCENARIO_LINES: Record<ScenarioId, readonly (readonly [string, stri
     ["मीरा, कैमरा घुमा। उन्होंने फिर से रास्ता देख लिया।", "Meera, watch the mirror. They spotted us again."],
     ["छुपना अधूरा रहा — अगली गली से मोड़ लेना पड़ेगा!", "That cover didn't hold — we need the next side lane!"],
     ["सायरन फिर पास आ रहा है, रघु। रफ़्तार संभालो।", "Lights are closing in again, Raghu. Hold the line."],
-    ["बाएँ लेन से सीधा निकलो, नज़र की लाइन तोड़नी होगी।", "Keep left and break straight through — we need to lose sightline."]
+    ["बाएँ लेन से सीधा निकलो, नज़र की लाइन तोड़नी होगी।", "Keep left and break straight through — we need to lose sightline."],
+    ["एक बार रास्ता तय कर लिया, तो अब पीछे मुड़कर नहीं देखना!", "Once we pick the road, we don't look back — keep it steady!"]
   ],
   escape: [
     ["अब कोई हॉर्न मत बजाना। दिल अभी भी भाग रहा है।", "No honking for a minute. My heart's still racing."],
     ["आखिर सायरन पीछे रह गया। थोड़ी साँस ले लो सब।", "The siren finally faded. Everyone catch your breath."],
     ["पीछा छूटा। अब सीधे रहकर अपना काम पूरा करते हैं।", "We're clear. Let's stay calm and finish this carefully."],
-    ["नीली बत्ती गुम हो गई। चलो, सुरक्षित रास्ते से आगे बढ़ते हैं।", "The beacons are gone. Let's take the safe road from here."]
+    ["नीली बत्ती गुम हो गई। चलो, सुरक्षित रास्ते से आगे बढ़ते हैं।", "The beacons are gone. Let's take the safe road from here."],
+    ["नाज़ सिनेमा में शो ज़रूर चलेगा — असली हीरो कभी रास्ता नहीं छोड़ता।", "The show goes on at Naaz Cinema — we bring this reel home safe."]
   ]
 };
 
@@ -139,9 +153,14 @@ function isInsideForestZone(pos?: { x: number; z: number }): boolean {
   return pos.z <= -72 && pos.x >= 20;
 }
 
+function isInsideStudioZone(pos?: { x: number; z: number }): boolean {
+  if (!pos) return false;
+  return pos.x >= 122 && pos.x <= 165 && pos.z >= 6 && pos.z <= 40;
+}
+
 /**
- * Pure deterministic edge detector for all 6 chase & world scenarios.
- * Priority: immediate incidents (pedestrian_accident / deer_injury) override police siren.
+ * Pure deterministic edge detector for all 7 chase & world scenarios.
+ * Priority: immediate incidents (pedestrian_accident / deer_injury) override police siren & rival radio.
  * Cooldowns & game-time gating keep dialogue clean across slow frames and pauses.
  */
 export class ChaseCues {
@@ -149,6 +168,7 @@ export class ChaseCues {
   private policeAnnounced = false;
   private hidden = false;
   private inForest = false;
+  private studioAnnounced = false;
   private announcedInjuredActors = new Set<string>();
   private announcedInjuredDeer = new Set<string>();
   private lastLineIndex = new Map<ScenarioId, number>();
@@ -159,6 +179,7 @@ export class ChaseCues {
     this.policeAnnounced = false;
     this.hidden = false;
     this.inForest = false;
+    this.studioAnnounced = false;
     this.announcedInjuredActors.clear();
     this.announcedInjuredDeer.clear();
     this.nextCooldownAt = 0;
@@ -210,7 +231,18 @@ export class ChaseCues {
       }
     }
 
-    // 2. Escape transition when active chase ends in escape
+    // 2. Old Studio / Film Industry District rival chase edge (fictional Vikram Rawat)
+    if (isInsideStudioZone(context?.playerPos) && !this.studioAnnounced) {
+      this.studioAnnounced = true;
+      if (p.active && p.activeServices.includes("police")) {
+        this.start = p.startTick;
+        this.policeAnnounced = true;
+      }
+      this.nextCooldownAt = now + 9;
+      return "studio_rival";
+    }
+
+    // 3. Escape transition when active chase ends in escape
     if (!p.active || !p.activeServices.includes("police")) {
       const escaped = this.start !== -1 && !p.active && p.lastResult === "escaped";
       if (!p.active) {
@@ -514,7 +546,14 @@ export class ChaseDialogue {
       this.stop();
       this.until = s.activeTimeSec + 4.5;
       const [hi, en] = this.cues.pickLine(scenario);
-      this.line = { scenario, hi, en, speaker: "Kabir", speakerHi: "कबीर", privateAudio: false };
+      this.line = {
+        scenario,
+        hi,
+        en,
+        speaker: scenario === "studio_rival" ? "Studio Radio" : "Kabir",
+        speakerHi: scenario === "studio_rival" ? "स्टूडियो रेडियो" : "कबीर",
+        privateAudio: false
+      };
 
       const slot = this.slots.get(scenario)!;
       if (this.masterEnabled && slot.enabled && slot.clip && !slot.clip.error && volume > 0) {

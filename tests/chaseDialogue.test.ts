@@ -29,17 +29,21 @@ function makeSnap(overrides: Partial<SimulationSnapshot> = {}): SimulationSnapsh
 }
 
 describe("Phase 18 · Situation-based Hindi chase dialogue", () => {
-  it("triggers all 6 distinct scenarios with rotating non-repeating lines", () => {
-    expect(SCENARIO_LIST).toHaveLength(6);
+  it("triggers all 7 distinct scenarios with rotating non-repeating lines", () => {
+    expect(SCENARIO_LIST).toHaveLength(7);
     const c = new ChaseCues();
 
     // 1. Police arrival
     expect(c.advance(basePursuit, 0)).toBe("police_arrival");
     expect(c.advance(basePursuit, 1)).toBeNull();
 
-    // 2. Spotted again after losing sight >= 3s
-    expect(c.advance({ ...basePursuit, unseenSec: 4, anyObserverSeesPlayer: false }, 11)).toBeNull();
-    expect(c.advance(basePursuit, 12)).toBe("spotted_again");
+    // 1b. Fictional Old Studio rival chase (Vikram Rawat)
+    expect(c.advance(basePursuit, 5, { playerPos: { x: 140, z: 24 } })).toBe("studio_rival");
+    expect(c.advance(basePursuit, 6, { playerPos: { x: 142, z: 24 } })).toBeNull();
+
+    // 2. Spotted again after losing sight >= 3s (after studio_rival cooldown clears)
+    expect(c.advance({ ...basePursuit, unseenSec: 4, anyObserverSeesPlayer: false }, 14)).toBeNull();
+    expect(c.advance(basePursuit, 15)).toBe("spotted_again");
 
     // 3. Entering forest zone
     expect(c.advance({ ...basePursuit, active: false, lastResult: "none" }, 25, { playerPos: { x: 135, z: -86 } })).toBe("entering_forest");
@@ -74,11 +78,18 @@ describe("Phase 18 · Situation-based Hindi chase dialogue", () => {
     const c2 = new ChaseCues();
     expect(c2.advance(basePursuit, 0, { injuredDeerIds: ["wildlife.deer_1"] })).toBe("deer_injury");
 
-    // Verify respectful help-focused text with zero reward/joke words
+    // Verify respectful help-focused text with zero reward/joke words & zero real-world criminal names
     const banned = /score|bonus|reward|points|haha|lol|funny|prize/i;
     for (const [hi, en] of [...SCENARIO_LINES.pedestrian_accident, ...SCENARIO_LINES.deer_injury]) {
       expect(en).not.toMatch(banned);
       expect(hi.length).toBeGreaterThan(5);
+    }
+    const realNames = /bishnoi|salman/i;
+    for (const sc of SCENARIO_LIST) {
+      for (const [hi, en] of SCENARIO_LINES[sc.id]) {
+        expect(hi).not.toMatch(realNames);
+        expect(en).not.toMatch(realNames);
+      }
     }
   });
 

@@ -587,39 +587,203 @@ export function buildTrafficMesh(tv: TrafficVehicleState): THREE.Group {
   return g;
 }
 
+let cachedDeerCoatTex: THREE.CanvasTexture | null = null;
+function getSpottedDeerCoatTexture(): THREE.CanvasTexture | null {
+  if (cachedDeerCoatTex) return cachedDeerCoatTex;
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  // Smooth rufous-fawn coat; CapsuleGeometry rotates X=90° so U wraps around the barrel!
+  ctx.fillStyle = "#ae733b";
+  ctx.fillRect(0, 0, 256, 256);
+  // Subtle dark dorsal shading band along top centerline (u ~ 0.0 / 0.5 / 1.0 depending on seam)
+  const dGrad = ctx.createLinearGradient(0, 0, 256, 0);
+  dGrad.addColorStop(0.0, "#754822");
+  dGrad.addColorStop(0.15, "#b3773f");
+  dGrad.addColorStop(0.42, "#c68c52");
+  dGrad.addColorStop(0.55, "#b3773f");
+  dGrad.addColorStop(0.85, "#c68c52");
+  dGrad.addColorStop(1.0, "#754822");
+  ctx.fillStyle = dGrad;
+  ctx.fillRect(0, 0, 256, 256);
+  // Even circular ivory chital spots across back & flanks (equal aspect on CapsuleGeometry UVs)
+  ctx.fillStyle = "rgba(248, 236, 206, 0.85)";
+  for (let row = 0; row < 8; row++) {
+    const y = 22 + row * 28;
+    for (let col = 0; col < 8; col++) {
+      const x = 14 + col * 30 + (row % 2) * 14;
+      const r = 3.6 + ((row * 3 + col * 5) % 3) * 0.9;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * 1.4, r * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  cachedDeerCoatTex = tex;
+  return tex;
+}
+
 export function buildWildlifeMesh(w: WildlifeState): THREE.Group {
   const g = new THREE.Group();
   g.name = `wildlife:${w.id}`;
   if (w.kind === "deer") {
-    // Phase 28: Warm-toned chital-inspired silhouette readable against dark forest at night
-    const fur = new THREE.MeshStandardMaterial({ color: "#b8864f", roughness: 0.85, emissive: "#4a321a", emissiveIntensity: 0.16 });
-    const belly = new THREE.MeshStandardMaterial({ color: "#e6d2ad", roughness: 0.88, emissive: "#3b301f", emissiveIntensity: 0.12 });
-    const antlerMat = new THREE.MeshStandardMaterial({ color: "#d6c8ad", roughness: 0.78 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.48, 1.18), fur);
-    body.position.y = 0.82;
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.96), belly);
-    chest.position.set(0, 0.62, 0.04);
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.5, 0.25), fur);
-    neck.position.set(0, 1.14, 0.5);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.21, 0.38), fur);
-    head.position.set(0, 1.38, 0.66);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.12), belly);
-    tail.position.set(0, 0.86, -0.62);
-    g.add(body, chest, neck, head, tail);
-    // Ears + slim antlers for unmistakable deer silhouette
+    // Anatomically proportioned Indian spotted chital stag (~0.95 m shoulder height, ~1.30 m body length)
+    const bodyRig = new THREE.Group();
+    bodyRig.name = "deerBodyRig";
+    g.add(bodyRig);
+
+    const coatTex = getSpottedDeerCoatTexture();
+    const fur = new THREE.MeshStandardMaterial({
+      color: "#ffffff",
+      map: coatTex,
+      roughness: 0.82,
+      emissive: "#402814",
+      emissiveIntensity: 0.14
+    });
+    const plainFur = new THREE.MeshStandardMaterial({ color: "#b1753d", roughness: 0.84, emissive: "#382210", emissiveIntensity: 0.12 });
+    const cream = new THREE.MeshStandardMaterial({ color: "#ebd9b7", roughness: 0.88, emissive: "#302618", emissiveIntensity: 0.08 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: "#1c1511", roughness: 0.45 });
+    const antlerMat = new THREE.MeshStandardMaterial({ color: "#d5c6aa", roughness: 0.68 });
+
+    // Sculpted barrel torso, deep chest & rounded hindquarters
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.225, 0.72, 10, 18), fur);
+    torso.rotation.x = Math.PI / 2;
+    torso.scale.set(0.95, 1.0, 1.08);
+    torso.position.set(0, 0.86, 0.02);
+    bodyRig.add(torso);
+
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.23, 14, 10), plainFur);
+    chest.scale.set(0.92, 1.02, 1.08);
+    chest.position.set(0, 0.88, 0.35);
+    bodyRig.add(chest);
+
+    const rump = new THREE.Mesh(new THREE.SphereGeometry(0.225, 14, 10), fur);
+    rump.scale.set(0.94, 1.0, 1.12);
+    rump.position.set(0, 0.88, -0.34);
+    bodyRig.add(rump);
+
+    // Cream underbelly & rump patch
+    const belly = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.58, 6, 12), cream);
+    belly.rotation.x = Math.PI / 2;
+    belly.position.set(0, 0.73, 0.02);
+    bodyRig.add(belly);
+
+    const rumpPatch = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), cream);
+    rumpPatch.position.set(0, 0.86, -0.52);
+    bodyRig.add(rumpPatch);
+
+    // Tail with white underside
+    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.16, 4, 8), cream);
+    tail.position.set(0, 0.88, -0.62);
+    tail.rotation.x = -0.38;
+    bodyRig.add(tail);
+
+    // Graceful tapered neck + head pivot
+    const neckPivot = new THREE.Group();
+    neckPivot.name = "deerNeck";
+    neckPivot.position.set(0, 0.94, 0.43);
+    neckPivot.rotation.x = 0.52;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.145, 0.48, 12), plainFur);
+    neck.position.set(0, 0.22, 0);
+    const throat = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.072, 0.34, 10), cream);
+    throat.position.set(0, 0.21, 0.075);
+    neckPivot.add(neck, throat);
+
+    const headPivot = new THREE.Group();
+    headPivot.name = "deerHead";
+    headPivot.position.set(0, 0.45, 0.01);
+    headPivot.rotation.x = -0.42; // poised alert tilt
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.108, 14, 10), plainFur);
+    skull.scale.set(0.84, 0.88, 1.18);
+    const muzzle = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.15, 6, 10), plainFur);
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(0, -0.02, 0.16);
+    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), cream);
+    chin.position.set(0, -0.048, 0.19);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), darkMat);
+    nose.position.set(0, -0.004, 0.245);
+    headPivot.add(skull, muzzle, chin, nose);
+
+    // Eyes, cupped black-tipped ears, and physically connected three-tined lyre-shaped antlers
     for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.18, 0.09), fur);
-      ear.position.set(side * 0.13, 1.5, 0.56);
-      ear.rotation.z = side * -0.35;
-      const antler = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.025, 0.34, 5), antlerMat);
-      antler.position.set(side * 0.09, 1.62, 0.6);
-      antler.rotation.z = side * -0.28;
-      g.add(ear, antler);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), darkMat);
+      eye.position.set(side * 0.074, 0.03, 0.072);
+      const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.125, 6, 8), plainFur);
+      ear.position.set(side * 0.105, 0.105, -0.045);
+      ear.rotation.set(-0.22, 0, side * -0.62);
+      const earTip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), darkMat);
+      earTip.position.set(side * 0.15, 0.168, -0.065);
+      headPivot.add(ear, earTip, eye);
+
+      // Anchored antler root directly on the brow so every tine connects cleanly!
+      const antlerRoot = new THREE.Group();
+      antlerRoot.position.set(side * 0.045, 0.088, -0.01);
+      antlerRoot.rotation.set(-0.32, 0, side * -0.34);
+
+      const lowerBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.022, 0.24, 6), antlerMat);
+      lowerBeam.position.set(0, 0.12, 0);
+      antlerRoot.add(lowerBeam);
+
+      // Brow tine curving cleanly forward from lower beam base
+      const browTine = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.013, 0.15, 5), antlerMat);
+      browTine.position.set(0, 0.08, 0.06);
+      browTine.rotation.set(0.95, 0, side * -0.08);
+      antlerRoot.add(browTine);
+
+      // Upper beam sweeping back & gently inward + inner fork tine
+      const upperNode = new THREE.Group();
+      upperNode.position.set(0, 0.23, 0);
+      upperNode.rotation.set(-0.18, 0, side * 0.16);
+      const upperBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.015, 0.24, 6), antlerMat);
+      upperBeam.position.set(0, 0.12, 0);
+      const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.011, 0.14, 5), antlerMat);
+      fork.position.set(side * -0.03, 0.11, 0.05);
+      fork.rotation.set(0.65, 0, side * 0.35);
+      upperNode.add(upperBeam, fork);
+      antlerRoot.add(upperNode);
+
+      headPivot.add(antlerRoot);
     }
-    for (const [lx, lz] of [[0.15, 0.4], [-0.15, 0.4], [0.15, -0.4], [-0.15, -0.4]]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.03, 0.72, 6), fur);
-      leg.position.set(lx, 0.36, lz);
-      g.add(leg);
+    neckPivot.add(headPivot);
+    bodyRig.add(neckPivot);
+
+    // 4 smooth articulated two-segment legs with spherical knee/hock joints (zero seam gaps!)
+    const legSpecs: [string, number, number, number][] = [
+      ["legFL", 0.125, 0.78, 0.35],
+      ["legFR", -0.125, 0.78, 0.35],
+      ["legBL", 0.13, 0.80, -0.35],
+      ["legBR", -0.13, 0.80, -0.35]
+    ];
+    for (const [name, lx, ly, lz] of legSpecs) {
+      const upperPivot = new THREE.Group();
+      upperPivot.name = name;
+      upperPivot.position.set(lx, ly, lz);
+      const isBack = name.startsWith("legB");
+      const upper = new THREE.Mesh(
+        new THREE.CapsuleGeometry(isBack ? 0.058 : 0.048, 0.29, 6, 10),
+        plainFur
+      );
+      upper.position.set(0, -0.18, isBack ? -0.018 : 0);
+      upper.rotation.x = isBack ? -0.14 : 0.06;
+      upperPivot.add(upper);
+
+      const lowerPivot = new THREE.Group();
+      lowerPivot.name = `${name}Lower`;
+      lowerPivot.position.set(0, -0.35, isBack ? -0.042 : 0.018);
+      const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(isBack ? 0.036 : 0.032, 8, 6), plainFur);
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.38, 8), plainFur);
+      lower.position.set(0, -0.19, 0);
+      const hoof = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.038, 0.075, 8), darkMat);
+      hoof.position.set(0, -0.39, 0.012);
+      lowerPivot.add(kneeJoint, lower, hoof);
+      upperPivot.add(lowerPivot);
+      bodyRig.add(upperPivot);
     }
   } else {
     const body = new THREE.Mesh(

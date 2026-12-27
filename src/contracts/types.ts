@@ -215,6 +215,9 @@ export interface ActorState {
   inVehicle: boolean;
   seat?: SeatId;
   injured: boolean;
+  impactVel?: Vec3;
+  impactSpin?: number;
+  impactTime?: number;
   gazeYaw: number;
   gazePitch: number;
   expression: "neutral" | "focused" | "warm" | "tense" | "wink" | "asleep" | "relieved";
@@ -283,6 +286,9 @@ export interface WildlifeState {
   crossing: boolean;
   injured: boolean;
   rescueDispatched: boolean;
+  impactVel?: Vec3;
+  impactSpin?: number;
+  impactTime?: number;
 }
 
 export interface ProtectedBay {

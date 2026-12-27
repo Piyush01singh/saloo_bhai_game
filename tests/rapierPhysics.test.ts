@@ -198,7 +198,7 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
     expect(Math.hypot(police.position.x - s.jeep.position.x, police.position.z - s.jeep.position.z)).toBeGreaterThanOrEqual(4.0);
     expect(s.pursuit.units.filter((u) => u.kind === "jeep")).toHaveLength(1);
 
-    // Adult collision nudges pedestrian safely clear & slows jeep; child stays protected
+    // Adult collision applies realistic knockback trajectory, slows jeep, and protects children
     const adult = s.actors.find((a) => a.id.startsWith("walker.") && !a.protected)!;
     adult.position = { x: 20.6, y: 0, z: 26.2 };
     adult.injured = false;
@@ -210,8 +210,70 @@ describe("Phase 21 · Rapier3D vehicle adapter & handling validation", () => {
       bays: NOORABAD_PROTECTED_BAYS
     });
     expect(adult.injured).toBe(true);
+    expect(adult.impactVel).toBeDefined();
     expect(s.jeep.speed).toBeLessThan(speedBefore);
-    expect(Math.hypot(adult.position.x - s.jeep.position.x, adult.position.z - s.jeep.position.z)).toBeGreaterThanOrEqual(2.0);
+    const adultStartX = adult.position.x;
+    for (let t = 4; t < 95; t++) {
+      stepResponseSystem(s, createEmptyInput(), 1 / 60, t, {
+        inScene: false,
+        inInterior: false,
+        colliders: NOORABAD_BUILDINGS,
+        bays: NOORABAD_PROTECTED_BAYS
+      });
+    }
+    expect(adult.position.x).toBeGreaterThan(adultStartX + 0.5);
+    expect(adult.position.y).toBe(0);
     expect(s.actors.filter((a) => a.ageGroup === "child").every((c) => !c.injured)).toBe(true);
+  });
+
+  it("applies deer collision physics, dispatches rescue and police chase, and triggers Old Studio rival pursuit", () => {
+    const s = makeState("rain");
+    const deer = s.wildlife.find((w) => w.id === "wildlife.deer_1")!;
+    deer.position = { x: 135, y: 0, z: -86 };
+    s.jeep.position = { x: 133.4, y: 0, z: -86 };
+    s.jeep.yaw = Math.PI / 2;
+    s.jeep.speed = 11;
+    const beforeSpd = s.jeep.speed;
+
+    stepResponseSystem(s, createEmptyInput(), 1 / 60, 10, {
+      inScene: false,
+      inInterior: false,
+      colliders: NOORABAD_BUILDINGS,
+      bays: NOORABAD_PROTECTED_BAYS
+    });
+    expect(deer.injured).toBe(true);
+    expect(deer.rescueDispatched).toBe(true);
+    expect(deer.impactVel).toBeDefined();
+    expect(s.jeep.speed).toBeLessThan(beforeSpd);
+    expect(s.pursuit.active).toBe(true);
+    expect(s.pursuit.activeServices).toContain("ranger");
+    expect(s.pursuit.units.filter((u) => u.kind === "jeep")).toHaveLength(1);
+
+    const deerStartX = deer.position.x;
+    for (let t = 11; t < 110; t++) {
+      stepResponseSystem(s, createEmptyInput(), 1 / 60, t, {
+        inScene: false,
+        inInterior: false,
+        colliders: NOORABAD_BUILDINGS,
+        bays: NOORABAD_PROTECTED_BAYS
+      });
+    }
+    expect(deer.position.x).toBeGreaterThan(deerStartX + 1.0);
+    expect(deer.position.y).toBe(0);
+
+    // Passing Old Studio triggers fictional rival chase while keeping 2-vehicle cap
+    const st2 = makeState("rain");
+    st2.jeep.position = { x: 138, y: 0, z: 24 };
+    st2.jeep.yaw = Math.PI / 2;
+    st2.jeep.speed = 8;
+    stepResponseSystem(st2, createEmptyInput(), 1 / 60, 1, {
+      inScene: false,
+      inInterior: false,
+      colliders: NOORABAD_BUILDINGS,
+      bays: NOORABAD_PROTECTED_BAYS
+    });
+    expect(st2.facts.has("studio_rival_triggered")).toBe(true);
+    expect(st2.pursuit.active).toBe(true);
+    expect(st2.pursuit.units.filter((u) => u.kind === "jeep")).toHaveLength(1);
   });
 });
