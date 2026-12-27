@@ -1,6 +1,7 @@
 import type { SceneDef, SimulationSnapshot } from "../contracts";
 import { ALL_CHAPTERS } from "../../content";
 import { GameApp, type AppMeta } from "./gameApp";
+import { renderMinigameOverlay } from "../presentation/minigames";
 import "../presentation/styles.css";
 
 function renderRouteMap(snap: SimulationSnapshot): string {
@@ -263,7 +264,8 @@ function renderOverlay(
     root.querySelectorAll("[data-ch]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = (btn as HTMLElement).dataset.ch!;
-        app.startChapter(id);
+        const isCompleted = meta.completedChapters.includes(id);
+        app.startChapter(id, { replay: isCompleted });
       });
     });
     return;
@@ -305,46 +307,7 @@ function renderOverlay(
     return;
   }
 
-  if (activeMg === "plate_compare") {
-    root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="modal-card">
-          <div class="title-kicker">Inspect · Jeep Front</div>
-          <div style="font-size:1.2rem; font-weight:700">Number Plate NB 04 2711</div>
-          <div class="film-frame-box" style="text-align:center; font-family:monospace; font-size:1.5rem; letter-spacing:0.12em;">
-            <span style="border:2px solid #e8e4da; padding:8px 20px; display:inline-block; background:#e8e4da; color:#111; clip-path:polygon(10% 0, 100% 0, 100% 100%, 0 100%, 0 32%);">NB 04 2711</span>
-          </div>
-          <p style="font-size:0.84rem; color:#c8d3da">Even the chipped left corner matches the frame in Meera's camera.</p>
-          <div class="modal-actions">
-            <button id="mgDone" class="btn btn-primary">Confirm Match</button>
-          </div>
-        </div>
-      </div>
-    `;
-    root.querySelector("#mgDone")?.addEventListener("click", () => app.completeCurrentStep());
-    return;
-  }
-
-  if (activeMg === "six_and_clipping") {
-    root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="modal-card">
-          <div class="title-kicker">Old Studio · Rewind Bench</div>
-          <div style="font-size:1.2rem; font-weight:700">Raat Ki Daak · 6 · Bridge to End</div>
-          <div class="film-frame-box">
-            <div style="color:#eab44c; font-weight:700; font-size:0.86rem;">NEWSPAPER CLIPPING</div>
-            <div style="font-weight:800; font-size:1.05rem; margin-top:4px;">STUNT DRIVER LOSES HIS NERVE</div>
-            <p style="font-size:0.8rem; color:#c8d3da; margin-top:6px;">
-              A jeep buried in a fruit stall. Someone drew a line around a sliver of white cloth at the edge of the frame.
-            </p>
-          </div>
-          <div class="modal-actions">
-            <button id="mgDone" class="btn btn-primary">Pocket Clipping & Take Reel Six</button>
-          </div>
-        </div>
-      </div>
-    `;
-    root.querySelector("#mgDone")?.addEventListener("click", () => app.completeCurrentStep());
+  if (activeMg && renderMinigameOverlay(app, activeMg, root)) {
     return;
   }
 
