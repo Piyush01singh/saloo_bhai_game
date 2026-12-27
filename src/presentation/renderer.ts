@@ -153,20 +153,12 @@ export class NoorabadRenderer implements RendererPort {
     if (this.renderer && this.container) {
       const dprCap = tier === "high" ? 1.5 : tier === "medium" ? 1.0 : 0.85;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap) * renderScale);
-      const reflection = tier === "low" ? null : this.envMapTex;
-      if (this.env.roadMat.envMap !== reflection) {
-        this.env.roadMat.envMap = reflection;
-        this.env.roadMat.needsUpdate = true;
-      }
+      // Keep envMap permanently bound and shadowMap.type fixed so medium <-> high tier changes
+      // NEVER invalidate shaders or trigger mid-drive HLSL recompiles!
+      this.env.roadMat.envMapIntensity = tier === "low" ? 0 : 0.72;
       this.renderer.shadowMap.enabled = tier !== "low";
-      this.renderer.shadowMap.type = tier === "high" ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.moonLight.castShadow = tier !== "low";
-      const mapSz = tier === "high" ? 1024 : 512;
-      if (this.moonLight.shadow.mapSize.x !== mapSz) {
-        this.moonLight.shadow.mapSize.set(mapSz, mapSz);
-        this.moonLight.shadow.map?.dispose();
-        this.moonLight.shadow.map = null;
-      }
       this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
     }
     this.env.setRainDensity(tier === "high" ? 1.0 : tier === "medium" ? 0.6 : 0.3);
@@ -213,6 +205,7 @@ export class NoorabadRenderer implements RendererPort {
       this.renderer.domElement.style.filter = film ? "grayscale(1) sepia(.24) contrast(1.16)" : "";
     }
 
+    const profT0 = performance.now();
     // Update hero jeep & compute live world-space IK rim targets (10 o'clock & 2 o'clock on steering wheel!)
     updateJeepVisual(this.jeepVis, snapshot.jeep);
 
@@ -239,8 +232,8 @@ export class NoorabadRenderer implements RendererPort {
     let visibleExtras = 0;
     let gltfCreatedThisFrame = 0;
     this.contactShadows.count = 0;
-    const maxDistance = this.currentTier === "low" ? 22 : this.currentTier === "medium" ? 32 : 48;
-    const maxVisibleExtras = this.currentTier === "low" ? 3 : this.currentTier === "medium" ? 5 : 8;
+    const maxDistance = this.currentTier === "low" ? 20 : this.currentTier === "medium" ? 32 : 48;
+    const maxVisibleExtras = this.currentTier === "low" ? 2 : this.currentTier === "medium" ? 5 : 8;
     this.camera.getWorldDirection(this.camFwd);
 
     // Pre-sort actor references by distance to camera so leads and nearest walkers always claim visible slots
@@ -322,9 +315,9 @@ export class NoorabadRenderer implements RendererPort {
       }
       // Throttle distant non-lead animation updates while keeping close-ups & leads smooth every frame
       if (!newlyVisible && actor.role !== "lead") {
-        if (this.currentTier === "low" && distance > 12 && snapshot.tick % 3) continue;
-        if (distance > 20 && snapshot.tick % 4) continue;
-        if (distance > 14 && snapshot.tick % 2) continue;
+        if (this.currentTier === "low" && distance > 10 && snapshot.tick % 4) continue;
+        if (distance > 18 && snapshot.tick % 4) continue;
+        if (distance > 12 && snapshot.tick % 2) continue;
       }
       let effectiveActor = actor;
       if (bridge || (actor.pose === "sit" && actor.inVehicle)) {
@@ -372,6 +365,7 @@ export class NoorabadRenderer implements RendererPort {
         }
       }
     }
+    const profActorsDone = performance.now();
     this.contactShadows.instanceMatrix.needsUpdate = true;
     for (const [id, rig] of this.humanRigs) {
       if (!activeActorIds.has(id)) {
@@ -582,7 +576,24 @@ export class NoorabadRenderer implements RendererPort {
       this.camera.position
     );
 
+    const profRenderStart = performance.now();
     this.renderer.render(this.scene, this.camera);
+    const profEnd = performance.now();
+    const profPrev = (window as unknown as Record<string, Record<string, number>>).__REEL_RUN_PROF__;
+    const totalMs = profEnd - profT0;
+    if (!profPrev || totalMs > (profPrev.worstTotalMs ?? 0)) {
+      (window as unknown as Record<string, unknown>).__REEL_RUN_PROF__ = {
+        worstTotalMs: Number(totalMs.toFixed(2)),
+        worstActorsMs: Number((profActorsDone - profT0).toFixed(2)),
+        worstFxMs: Number((profRenderStart - profActorsDone).toFixed(2)),
+        worstGlRenderMs: Number((profEnd - profRenderStart).toFixed(2)),
+        lastTotalMs: Number(totalMs.toFixed(2)),
+        lastGlRenderMs: Number((profEnd - profRenderStart).toFixed(2))
+      };
+    } else {
+      profPrev.lastTotalMs = Number(totalMs.toFixed(2));
+      profPrev.lastGlRenderMs = Number((profEnd - profRenderStart).toFixed(2));
+    }
 
     const pursuitVehicles = snapshot.pursuit.units.filter((u) => u.active && u.kind === "jeep").length;
     // Lightweight stats hook for real profiling/verification
@@ -596,7 +607,9 @@ export class NoorabadRenderer implements RendererPort {
       trafficTotal: snapshot.traffic.length,
       pursuitVehicles,
       vehiclesTotal: 1 + snapshot.traffic.length + pursuitVehicles,
-      physicsBackend: this.physicsBackend
+      physicsBackend: this.physicsBackend,
+      tier: this.currentTier,
+      renderScale: this.renderScale
     };
   }
 

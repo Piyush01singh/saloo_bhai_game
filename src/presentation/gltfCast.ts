@@ -276,26 +276,28 @@ export class GltfCastLibrary {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const updatedMats = mats.map((orig) => {
           if (!(orig as THREE.MeshStandardMaterial).isMeshStandardMaterial) return orig;
-          const m = (orig as THREE.MeshStandardMaterial).clone();
-          const mName = m.name || "";
+          const src = orig as THREE.MeshStandardMaterial;
+          const mName = src.name || "";
+
+          // Phase 24: Non-lead scanned street walkers use lightweight MeshLambertMaterial
+          // (no onBeforeCompile custom shader variant, no normal/roughness/GGX PBR overhead).
+          // Cuts per-walker material/texture cost while keeping all 3 leads on full PBR.
+          if (scanned && isExtra) {
+            const tint = new THREE.Color(actor.garmentColor);
+            const lambert = new THREE.MeshLambertMaterial({
+              map: src.map ?? null,
+              color: new THREE.Color("#ffffff").lerp(tint, key === "commuter" ? 0.32 : 0.24),
+              emissive: new THREE.Color("#ffffff"),
+              emissiveMap: src.map ?? null,
+              emissiveIntensity: 0.14
+            });
+            lambert.name = mName || `${key}_walker`;
+            return lambert;
+          }
+
+          const m = src.clone();
           if (scanned) {
-            if (key === "commuter") {
-              // Tint the red jacket texels only. Share ONE compiled shader program across all commuters!
-              const fabric = new THREE.Color(actor.garmentColor);
-              m.customProgramCacheKey = () => "commuter-jacket-tint-v1";
-              m.onBeforeCompile = shader => {
-                shader.uniforms.fabric = { value: fabric };
-                shader.fragmentShader = "uniform vec3 fabric;\n" + shader.fragmentShader.replace(
-                  "#include <map_fragment>",
-                  `#include <map_fragment>
-                  float jacket = smoothstep(2.5, 5.5, diffuseColor.r / (diffuseColor.g + 0.012));
-                  diffuseColor.rgb = mix(diffuseColor.rgb, fabric * diffuseColor.r * 2.5, jacket);`
-                );
-              };
-            } else if (isExtra) {
-              m.color.lerp(new THREE.Color(actor.garmentColor), 0.23);
-            }
-            // Keep emissive lift gentle & soften decimated normal scale so skin/clothing shade smoothly at night.
+            // Hero leads keep full PBR MeshStandardMaterial (basecolor, normal, roughness, facial morphs)!
             if (m.map) {
               m.emissiveMap = m.map;
             }
@@ -304,7 +306,7 @@ export class GltfCastLibrary {
             }
             m.flatShading = false;
             m.emissive.setHex(0xffffff);
-            m.emissiveIntensity = isExtra ? 0.04 : 0.14;
+            m.emissiveIntensity = 0.14;
             m.roughness = Math.min(m.roughness, 0.85);
             m.metalness = Math.min(m.metalness, 0.04);
           } else if (mName.startsWith("Face_") || mName.startsWith("Skin_")) {
