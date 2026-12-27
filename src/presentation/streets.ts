@@ -43,7 +43,7 @@ export function dressStreets(root: THREE.Group): void {
   const awningMat = new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.9, side: THREE.DoubleSide });
   const creamMat = new THREE.MeshStandardMaterial({ color: "#b5aa94", roughness: 0.85 });
   const maroonMat = new THREE.MeshStandardMaterial({ color: "#6e2230", roughness: 0.72 });
-  const footpathMat = new THREE.MeshStandardMaterial({ color: "#4a4e54", roughness: 0.88 });
+  const footpathMat = new THREE.MeshStandardMaterial({ color: "#5e636a", roughness: 0.86 });
   const acMat = new THREE.MeshStandardMaterial({ color: "#9da2a6", roughness: 0.65, metalness: 0.25 });
   const seaWallMat = new THREE.MeshStandardMaterial({ color: "#9e9888", roughness: 0.9 });
 
@@ -330,6 +330,100 @@ export function dressStreets(root: THREE.Group): void {
   const cableGeo = new THREE.BufferGeometry();
   cableGeo.setAttribute("position", new THREE.Float32BufferAttribute(cableVerts, 3));
   root.add(new THREE.LineSegments(cableGeo, new THREE.LineBasicMaterial({ color: "#12161f" })));
+
+  // Phase 27: Painted left-hand directional lane arrows + crisp road-edge shoulder stripes
+  const arrowCanvas = document.createElement("canvas");
+  arrowCanvas.width = 64;
+  arrowCanvas.height = 128;
+  const actx = arrowCanvas.getContext("2d")!;
+  actx.fillStyle = "rgba(224,220,206,0.78)";
+  actx.beginPath();
+  actx.moveTo(32, 10);
+  actx.lineTo(54, 48);
+  actx.lineTo(40, 48);
+  actx.lineTo(40, 118);
+  actx.lineTo(24, 118);
+  actx.lineTo(24, 48);
+  actx.lineTo(10, 48);
+  actx.closePath();
+  actx.fill();
+  const arrowTex = new THREE.CanvasTexture(arrowCanvas);
+  const arrowGeo = new THREE.PlaneGeometry(0.95, 2.5);
+  const arrowMat = new THREE.MeshBasicMaterial({ map: arrowTex, transparent: true, depthWrite: false, opacity: 0.72 });
+  // In left-hand traffic: eastbound (+X) keeps left on z = 23.6; westbound (-X) keeps left on z = 28.4.
+  const arrowSpots: [number, number, number][] = [
+    [16, 23.6, -Math.PI / 2],
+    [38, 23.6, -Math.PI / 2],
+    [60, 23.6, -Math.PI / 2],
+    [88, 23.6, -Math.PI / 2],
+    [48, 28.4, Math.PI / 2],
+    [24, 28.4, Math.PI / 2],
+    [63.2, -10, 0],
+    [63.2, -32, 0],
+    [34, -64.4, Math.PI / 2]
+  ];
+  const arrowInst = new THREE.InstancedMesh(arrowGeo, arrowMat, arrowSpots.length);
+  arrowSpots.forEach(([ax, az, rotZ], i) => {
+    tmp.position.set(ax, 0.044, az);
+    tmp.rotation.set(-Math.PI / 2, 0, rotZ);
+    tmp.scale.set(1, 1, 1);
+    tmp.updateMatrix();
+    arrowInst.setMatrixAt(i, tmp.matrix);
+  });
+  root.add(arrowInst);
+
+  // Subtle white shoulder edge stripes separating asphalt from raised footpaths (1 InstancedMesh)
+  const edgeSpecs: [number, number, number, number][] = [
+    [65, 21.4, 152, 0.14],
+    [65, 30.6, 152, 0.14],
+    [61.2, -16, 0.14, 78],
+    [66.6, -16, 0.14, 78],
+    [52, -61.5, 118, 0.14]
+  ];
+  const edgeMat = new THREE.MeshBasicMaterial({ color: "#d6d1c2", transparent: true, opacity: 0.42 });
+  const edgeInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), edgeMat, edgeSpecs.length);
+  edgeSpecs.forEach(([ex, ez, ew, ed], i) => {
+    tmp.position.set(ex, 0.043, ez);
+    tmp.rotation.set(-Math.PI / 2, 0, 0);
+    tmp.scale.set(ew, ed, 1);
+    tmp.updateMatrix();
+    edgeInst.setMatrixAt(i, tmp.matrix);
+  });
+  root.add(edgeInst);
+
+  // Phase 27: High-contrast green Indian directional highway signboards guiding route & forest turn
+  const addHighwaySign = (x: number, z: number, yaw: number, lines: string[]) => {
+    const sCanvas = document.createElement("canvas");
+    sCanvas.width = 512;
+    sCanvas.height = 160;
+    const sctx = sCanvas.getContext("2d")!;
+    sctx.fillStyle = "#145736";
+    sctx.fillRect(0, 0, 512, 160);
+    sctx.strokeStyle = "#f2f0e4";
+    sctx.lineWidth = 8;
+    sctx.strokeRect(10, 10, 492, 140);
+    sctx.fillStyle = "#f8f6ec";
+    sctx.font = "bold 36px sans-serif";
+    sctx.textAlign = "center";
+    sctx.textBaseline = "middle";
+    lines.forEach((txt, idx) => {
+      sctx.fillText(txt, 256, lines.length === 1 ? 80 : 56 + idx * 50);
+    });
+    const sTex = new THREE.CanvasTexture(sCanvas);
+    const board = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.4, 1.35),
+      new THREE.MeshBasicMaterial({ map: sTex, side: THREE.DoubleSide, toneMapped: false })
+    );
+    board.position.set(x, 4.6, z);
+    board.rotation.y = yaw;
+    root.add(board);
+    // Steel support pole planted cleanly off the carriageway on the footpath side
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4.8, 6), poleMat);
+    post.position.set(x, 2.4, z);
+    root.add(post);
+  };
+  addHighwaySign(63.5, 20.3, -Math.PI / 2, ["← MARINE / BRIDGE", "↑ ART DECO · FOREST →"]);
+  addHighwaySign(68.2, -55, 0, ["↑ BRIDGE & DEER TRAIL", "← SADAR BAZAAR"]);
 
   // Soft wet street lamp glow pools (reduced count, cleaner placement)
   const canvas = document.createElement("canvas");
