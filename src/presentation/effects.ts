@@ -384,11 +384,11 @@ export class ImpactEffectsSystem {
     const dCanvas = document.createElement("canvas");
     dCanvas.width = dCanvas.height = 128;
     const dctx = dCanvas.getContext("2d")!;
-    // Organic irregular wet crimson puddle / scuff mark on dark asphalt
+    // Organic irregular dark crimson wet-asphalt puddle / scuff mark (stays deep crimson even under headlights!)
     const baseGrad = dctx.createRadialGradient(64, 64, 6, 64, 64, 52);
-    baseGrad.addColorStop(0, "rgba(110, 10, 18, 0.88)");
-    baseGrad.addColorStop(0.55, "rgba(78, 8, 14, 0.62)");
-    baseGrad.addColorStop(1, "rgba(50, 4, 8, 0)");
+    baseGrad.addColorStop(0, "rgba(68, 4, 8, 0.94)");
+    baseGrad.addColorStop(0.55, "rgba(48, 3, 6, 0.72)");
+    baseGrad.addColorStop(1, "rgba(28, 2, 4, 0)");
     dctx.fillStyle = baseGrad;
     dctx.beginPath();
     dctx.ellipse(64, 64, 48, 36, 0.25, 0, Math.PI * 2);
@@ -397,7 +397,7 @@ export class ImpactEffectsSystem {
       const a = (i / 9) * Math.PI * 2 + (i % 2) * 0.35;
       const dist = 28 + (i % 3) * 11;
       const r = 6 + (i % 4) * 2.8;
-      dctx.fillStyle = "rgba(92, 9, 16, 0.72)";
+      dctx.fillStyle = "rgba(56, 3, 7, 0.8)";
       dctx.beginPath();
       dctx.arc(64 + Math.cos(a) * dist, 64 + Math.sin(a) * dist * 0.8, r, 0, Math.PI * 2);
       dctx.fill();
@@ -406,7 +406,8 @@ export class ImpactEffectsSystem {
     const decalMat = new THREE.MeshBasicMaterial({
       map: new THREE.CanvasTexture(dCanvas),
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
+      toneMapped: false,
       depthWrite: false
     });
     this.decalMesh = new THREE.InstancedMesh(decalGeo, decalMat, this.maxDecals);

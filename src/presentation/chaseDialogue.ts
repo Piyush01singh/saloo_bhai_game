@@ -508,6 +508,10 @@ export class ChaseDialogue {
     return this.slots.get(id)?.sourceLabel ?? "none";
   }
 
+  hasActiveClip(): boolean {
+    return this.playing;
+  }
+
   update(s: SimulationSnapshot, reset: boolean, volume: number): DialogueLine | null {
     this.volume = Math.min(1, Math.max(0, volume));
     if (this.activeClip) this.activeClip.volume = this.volume;

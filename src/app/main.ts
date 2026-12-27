@@ -6,6 +6,7 @@ import "../presentation/styles.css";
 
 import { createRouteMap } from "../presentation/routeMap";
 import { ChaseDialogue } from "../presentation/chaseDialogue";
+import { StoryVoice } from "../presentation/storyVoice";
 import { renderTitle } from "../presentation/title";
 
 function bootstrap(): void {
@@ -140,6 +141,8 @@ function bootstrap(): void {
   };
 
   const dialogue = new ChaseDialogue();
+  const dialogueVoice = new StoryVoice();
+  let lastCueScenario = "";
   const retryAudio = document.getElementById("retryAudio")!;
   const app = new GameApp(viewport, {
     onSceneChange(scene, elapsed) {
@@ -270,8 +273,36 @@ function bootstrap(): void {
       if (hTxt !== cache.hintText) { cache.hintText = hTxt; controlsHint.textContent = hTxt; }
 
       // Keep event-driven chase dialogue & audio triggers running with on-screen subtitles removed.
+      // When no custom audio clip is uploaded for a scenario, play via local installed TTS voice only.
       const activeMg = app.getActiveMinigame();
-      dialogue.update(snap, Boolean(meta.inTitle || meta.loading || currentScene || activeMg), meta.settings.volumeVoice * meta.settings.volumeMaster);
+      const reaction = dialogue.update(
+        snap,
+        Boolean(meta.inTitle || meta.loading || currentScene || activeMg),
+        meta.settings.volumeVoice * meta.settings.volumeMaster
+      );
+      if (reaction) {
+        if (reaction.scenario !== lastCueScenario) {
+          lastCueScenario = reaction.scenario;
+          const useTts = !dialogue.hasActiveClip();
+          const spokeTts = useTts
+            ? dialogueVoice.update(
+                { id: reaction.scenario, startSec: 0, durationSec: 4.5, speaker: reaction.speaker, speakerHi: reaction.speakerHi, hi: reaction.hi, en: reaction.en, privateAudio: false },
+                meta.settings
+              )
+            : false;
+          (window as unknown as Record<string, unknown>).__REEL_RUN_LAST_CUE__ = {
+            scenario: reaction.scenario,
+            speaker: reaction.speaker,
+            hi: reaction.hi,
+            en: reaction.en,
+            hasLocalClip: dialogue.hasActiveClip(),
+            spokenViaTts: spokeTts
+          };
+        }
+      } else {
+        lastCueScenario = "";
+        dialogueVoice.stop();
+      }
       if (cache.subDisplay !== "none") {
         cache.subDisplay = "none";
         cache.subHtml = "";

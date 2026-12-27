@@ -480,10 +480,10 @@ function launchFromJeepImpact(
   const dz = targetPos.z - jeep.position.z;
   const side = dx * rightX + dz * rightZ >= 0 ? 1 : -1;
 
-  // Searle-informed vehicle-to-body momentum transfer: forward projection + slight hood wrap loft + side deflection
-  const fwdLaunch = clamp(spd * (isDeer ? 0.68 : 0.74), 2.4, 12.5);
-  const lateralDeflect = side * clamp(spd * 0.24 + 1.25, 1.4, 3.6);
-  const loftVy = clamp(spd * (isDeer ? 0.34 : 0.28) + (isDeer ? 1.6 : 1.15), 1.9, 5.2);
+  // Searle-informed vehicle-to-body momentum transfer: crisp forward projection + modest low hood-wrap loft
+  const fwdLaunch = clamp(spd * (isDeer ? 0.56 : 0.62), 2.2, 9.8);
+  const lateralDeflect = side * clamp(spd * 0.22 + 1.1, 1.2, 3.0);
+  const loftVy = clamp(spd * (isDeer ? 0.16 : 0.14) + (isDeer ? 0.75 : 0.55), 1.0, 2.35);
 
   // Move slightly clear of the bumper immediately so the body never rides inside the grille
   const initialPos: Vec3 = {
