@@ -1,88 +1,461 @@
 .title-screen {
-  position: fixed; inset: 0; z-index: 30; overflow: auto;
-  background: linear-gradient(90deg,#020c10c9, #03111570 32%,transparent 68%),
-    url("/naaz.webp") 55% 50% / cover no-repeat #091415;
-  color: #fff1cd;
-  display: grid; align-items: safe center; isolation: isolate;
-  padding: max(28px,6vh) 6vw;
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* Moody cinema-noir theatre backdrop focused on the static tribute portrait (no jeep background) */
+  background:
+    radial-gradient(circle at 73% 44%, rgba(214, 134, 54, 0.22) 0%, rgba(114, 52, 26, 0.12) 28%, rgba(8, 10, 14, 0) 60%),
+    radial-gradient(circle at 18% 18%, rgba(188, 48, 34, 0.14) 0%, rgba(8, 10, 14, 0) 48%),
+    linear-gradient(155deg, #0b0d12 0%, #090b0f 52%, #130f0d 100%);
+  color: #f6ebd1;
+  display: grid;
+  align-items: safe center;
+  justify-items: center;
+  padding: max(24px, 4.5vh) clamp(20px, 5vw, 72px);
 }
-.title-screen button { cursor: pointer; font: inherit; background: none; color: inherit; border: 0; }
-.title-screen button:disabled { cursor: default; opacity: .65; }
-.title-screen button:hover:enabled, .title-screen button:focus-visible { color: #ffd57b; }
-.title-screen button:focus-visible { outline: 2px solid #ffbc64; outline-offset: 4px; }
-.title-intro { width: min(49vw, 75vh, 700px); }
-.title-intro .timecode { display: flex; align-items: center; gap: 12px; font: 700 clamp(10px,1vw,15px) Consolas,monospace; letter-spacing: .18em; }
-.timecode i { width: .72em; height: .72em; border-radius: 50%; background: #fe4530; box-shadow: 0 0 12px #ff372b; }
+
+.title-screen button {
+  cursor: pointer;
+  font: inherit;
+  background: none;
+  color: inherit;
+  border: 0;
+}
+.title-screen button:disabled { cursor: default; opacity: 0.6; }
+.title-screen button:focus-visible { outline: 2px solid #f8bb52; outline-offset: 3px; }
+.title-screen [hidden] { display: none !important; }
+.title-screen a { color: #ffd278; text-decoration: underline; text-underline-offset: 2px; }
+.title-screen a:hover { color: #ffe7b0; }
+
+.title-layout {
+  width: min(1140px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(280px, 0.92fr);
+  align-items: center;
+  gap: clamp(24px, 4.5vw, 68px);
+}
+
+.title-intro {
+  max-width: 560px;
+}
+
+.title-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 10px;
+}
+
+.title-intro .timecode {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font: 700 clamp(11px, 0.95vw, 13px) Consolas, ui-monospace, monospace;
+  letter-spacing: 0.16em;
+  color: #f3e4c3;
+}
+
+.timecode i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e94534;
+  box-shadow: 0 0 10px #e94534;
+}
+
+.fiction-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffd792;
+  border: 1px solid rgba(248, 187, 82, 0.42);
+  background: rgba(248, 187, 82, 0.08);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
 .title-intro h1 {
-  margin: .22em 0 .08em; white-space: nowrap; line-height: 1; font-weight: 900;
-  font-family: Impact, "Arial Black", sans-serif; font-size: min(8.7vw, 13.6vh, 128px);
-  letter-spacing: -.055em; transform: skew(-6deg) scaleX(.91); transform-origin: left;
-  text-shadow: 1px 3px #bc3022, 2px 6px #72150c, 4px 8px 15px #190602;
+  margin: 0.08em 0 0.06em;
+  white-space: nowrap;
+  line-height: 0.94;
+  font-weight: 900;
+  font-family: Impact, "Arial Black", sans-serif;
+  font-size: clamp(54px, min(8.2vw, 12.8vh), 118px);
+  letter-spacing: -0.04em;
+  transform: skew(-5deg) scaleX(0.94);
+  transform-origin: left;
+  color: #fff3d4;
+  text-shadow: 1px 3px #a82b20, 2px 6px #5d120b, 0 10px 26px rgba(0, 0, 0, 0.65);
 }
-.subtitle-logo { display: flex; align-items: center; gap: 1em; color: #ffb347; font-size: clamp(14px, min(2vw,3vh),28px); }
-.subtitle-logo span { font-weight: 900; letter-spacing: .16em; }
-.subtitle-logo em { font-style: normal; border-left: 1px solid #edb67578; padding-left: .8em; }
-.title-screen p { font-size: clamp(15px,1.28vw,20px); max-width: 37ch; margin: 2em 0; color: #f3ecdf; line-height: 1.5; text-shadow: 0 1px 4px black; }
-.title-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-.title-screen .play-story { font-weight: 800; border-radius: 4px; background: #f8bb52; color: #1a1006; padding: .9em 2.1em; font-size: clamp(16px,1.4vw,21px); }
-.title-screen .play-story:hover:enabled, .title-screen .play-story:focus-visible { background: #ffda86; color: #170d04; }
-.title-screen .quick-chase { font-weight: 800; border-radius: 4px; background: #1d3557; color: #fff1cd; border: 2px solid #ff574a; padding: .82em 1.55em; font-size: clamp(15px,1.25vw,19px); }
-.title-screen .quick-chase:hover:enabled, .title-screen .quick-chase:focus-visible { background: #274a7a; color: #ffffff; border-color: #ff8c7a; }
-.play-story span { margin-right: .65em; font-size: .85em; }
-.title-links { margin-top: .35em; display: flex; flex-wrap: wrap; gap: 0 1em; font-weight: 600; align-items: center; }
-.title-links b { color: #ffc460; }
-.title-links button, #titleBack { padding: 12px 0; }
-.title-panel { width: min(470px,86vw); background: #061112ed; padding: 20px 32px; border-left: 3px solid #ffaa39; }
-.title-panel h2 { font: italic 700 2.4rem Georgia,serif; margin: .4em 0 .6em; }
-.title-panel button[data-ch] { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 13px 0; text-align: left; border-top: 1px solid #ffffff30; }
-.title-panel small { display: block; margin-top: .3em; }
-.title-panel b, .title-panel dt { color: #ffbf66; font-size: .9em; }
-.title-panel dl { display: grid; grid-template-columns: 1fr 1.75fr; gap: 14px; }
-.title-screen:has(.title-panel:not([hidden])) .tribute { display: none; }
-.title-panel a { color: #ffd163; }
-.title-screen #menuSound {
-  margin-top: 16px; font-size: .88rem; font-weight: 600; padding: 7px 0;
-  color: #ffce85; text-shadow: 0 1px 3px black;
+
+.subtitle-logo {
+  display: flex;
+  align-items: center;
+  gap: 0.85em;
+  color: #f8b44c;
+  font-size: clamp(14px, min(1.8vw, 2.7vh), 24px);
+  margin-top: 6px;
 }
-.tribute {
-  position: absolute; right: 7vw; bottom: 9vh;
-  width: min(30vw, 51vh, 406px); padding: 5px;
-  background: #14100b; border: 1px solid #ffce8788;
-  box-shadow: 0 15px 60px #000b, 0 0 30px #f7783514;
+.subtitle-logo span { font-weight: 900; letter-spacing: 0.16em; }
+.subtitle-logo em {
+  font-style: normal;
+  border-left: 1px solid rgba(248, 180, 76, 0.45);
+  padding-left: 0.8em;
 }
-.tribute img { display: block; object-fit: cover; width: 100%; height: auto; }
-.tribute figcaption {
-  position: absolute; inset: auto 5px 5px; padding: 25% 6% 6%;
-  background: linear-gradient(transparent, #070908f5 86%); color: #fff1cd;
-  font: italic 700 clamp(20px, 2.4vw, 36px) Georgia, serif;
+
+.title-premise {
+  font-size: clamp(15px, 1.2vw, 18px);
+  max-width: 42ch;
+  margin: 1.35em 0 1.45em;
+  color: #ddd5c4;
+  line-height: 1.55;
 }
-.tribute small {
-  display: block; margin-bottom: .6em; color: #ffbd57;
-  font: 700 10px system-ui; text-transform: uppercase; letter-spacing: .25em;
+
+.title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
 }
-@media (max-aspect-ratio: 1/1) {
+
+.title-screen .play-story {
+  font-weight: 800;
+  border-radius: 6px;
+  background: #f8bb52;
+  color: #191005;
+  padding: 0.86em 1.9em;
+  min-height: 48px;
+  font-size: clamp(15px, 1.25vw, 19px);
+  box-shadow: 0 8px 24px rgba(248, 187, 82, 0.22);
+}
+.title-screen .play-story:hover:enabled { background: #ffd882; }
+
+.title-screen .quick-chase {
+  font-weight: 800;
+  border-radius: 6px;
+  background: rgba(24, 42, 68, 0.92);
+  color: #fff2d6;
+  border: 1.5px solid #e85848;
+  padding: 0.82em 1.45em;
+  min-height: 48px;
+  font-size: clamp(15px, 1.2vw, 18px);
+}
+.title-screen .quick-chase:hover:enabled {
+  background: rgba(34, 62, 100, 0.96);
+  border-color: #ff8a7a;
+}
+
+.title-utility {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  align-items: center;
+}
+
+.title-screen .sound-pill,
+.title-screen .settings-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 186, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f3e6ca;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.title-screen .sound-pill:hover:enabled,
+.title-screen .settings-pill:hover:enabled {
+  border-color: #f8bb52;
+  background: rgba(248, 187, 82, 0.12);
+}
+
+.sound-pill small {
+  color: #f8bb52;
+  font-size: 0.76rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.18);
+  padding-left: 8px;
+}
+
+.sound-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f8bb52;
+}
+.sound-pill[data-active="true"] .sound-dot {
+  background: #48d597;
+  box-shadow: 0 0 8px rgba(72, 213, 151, 0.7);
+}
+.sound-pill[data-muted="true"] .sound-dot {
+  background: #b86666;
+}
+
+.title-links {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  align-items: center;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #dfd3b9;
+}
+.title-links b { color: rgba(248, 187, 82, 0.7); }
+.title-links button { padding: 10px 2px; min-height: 40px; }
+.title-links button:hover:enabled { color: #ffd780; }
+
+/* Static Fan Tribute Hero Portrait — unaltered still, NO animation */
+.tribute-hero {
+  margin: 0;
+  justify-self: end;
+  width: min(100%, 406px);
+  display: flex;
+  flex-direction: column;
+  background: #12100e;
+  border: 1px solid rgba(248, 187, 82, 0.5);
+  border-radius: 6px;
+  padding: 8px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(255, 240, 204, 0.06) inset;
+}
+
+.tribute-frame {
+  width: 100%;
+  aspect-ratio: 406 / 486;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #0a0b0d;
+}
+
+.tribute-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  /* Explicitly unaltered static still: no CSS animation, filter, or transform */
+}
+
+.tribute-plaque {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 10px 6px;
+  text-align: center;
+  background: linear-gradient(180deg, #161310, #100e0c);
+}
+
+.tribute-kicker {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #f8b44c;
+}
+
+.tribute-name {
+  font: italic 700 clamp(22px, 2.2vw, 30px) Georgia, serif;
+  color: #fff3d4;
+  line-height: 1.15;
+}
+
+.tribute-credit {
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: #b7ae9c;
+  margin-top: 2px;
+}
+
+/* Sub-panels (Chapters, Settings, Controls, Credits) */
+.title-panel {
+  width: min(520px, 100%);
+  background: rgba(12, 16, 22, 0.96);
+  border: 1px solid rgba(248, 187, 82, 0.35);
+  border-left: 3px solid #f8bb52;
+  border-radius: 8px;
+  padding: 20px 26px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.title-panel #titleBack {
+  padding: 6px 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #ffd07a;
+}
+
+.title-panel h2 {
+  font: italic 700 clamp(1.7rem, 3vw, 2.2rem) Georgia, serif;
+  margin: 0.25em 0 0.65em;
+  color: #fff3d4;
+}
+
+.title-panel p {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: #e4dbca;
+  margin: 0.75em 0;
+}
+
+.title-panel button[data-ch] {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 13px 0;
+  text-align: left;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+.title-panel button[data-ch]:hover:enabled { color: #ffd780; }
+.title-panel small { display: block; margin-top: 3px; color: #c7bba4; }
+.title-panel b, .title-panel dt { color: #f8be5a; font-size: 0.9em; }
+.title-panel dl { display: grid; grid-template-columns: 1fr 1.65fr; gap: 10px 14px; font-size: 0.88rem; }
+
+.title-settings {
+  display: grid;
+  gap: 12px;
+  font-size: 0.88rem;
+}
+
+.ts-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  align-items: center;
+}
+.ts-row input[type="range"] {
+  grid-column: 1 / -1;
+  accent-color: #f8bb52;
+  min-height: 28px;
+}
+.ts-row output {
+  color: #ffd07a;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.ts-check, .ts-select {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.ts-select select {
+  background: #17212e;
+  color: #f6ebd1;
+  border: 1px solid rgba(248, 187, 82, 0.35);
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+.ts-note {
+  font-size: 0.76rem !important;
+  color: #b4bec6 !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-top: 10px;
+  margin-bottom: 0 !important;
+}
+
+/* Mobile portrait — tribute portrait prominently centered at top, ALL controls above the fold */
+@media (max-width: 820px) {
   .title-screen {
-    background: linear-gradient(0deg,#041013 40%,transparent 75%),url("/naaz.webp") 85% top / auto 57% no-repeat #041013;
-    padding: 4vh 6vw; align-content: safe end; gap: 3vh;
+    padding: 14px 16px 18px;
+    align-items: start;
   }
-  .title-screen p { margin: 1.1em 0; }
-  .tribute { position: relative; right: auto; bottom: auto; width: min(37vw, 30vh); justify-self: end; }
-  .tribute figcaption { font-size: clamp(14px, 3.7vw, 21px); }
-  .tribute small { font-size: 8px; }
-  .title-intro { width: 100%; }
-  .title-intro h1 { font-size: min(16vw, 10vh); }
-  .title-links { gap: .6em; font-size: .88rem; }
-  .title-actions { gap: 8px; }
-  .title-screen .play-story, .title-screen .quick-chase { padding-inline: 1em; }
-  .title-screen:has(.title-panel:not([hidden])) { align-content: safe center; }
+
+  .title-layout {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .tribute-hero {
+    order: -1;
+    justify-self: center;
+    width: min(60vw, 224px);
+    padding: 5px;
+  }
+
+  .tribute-plaque { padding: 7px 6px 3px; gap: 2px; }
+  .tribute-name { font-size: 20px; }
+  .tribute-credit { font-size: 0.62rem; line-height: 1.3; }
+
+  .title-intro {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .title-eyebrow { justify-content: center; gap: 5px 8px; margin-bottom: 4px; }
+  .title-intro h1 {
+    font-size: clamp(42px, 12.5vw, 62px);
+    transform: skew(-4deg);
+    transform-origin: center;
+  }
+  .subtitle-logo { justify-content: center; font-size: 14px; margin-top: 4px; }
+  .title-premise { margin: 0.55em 0 0.8em; font-size: 13.5px; line-height: 1.42; }
+
+  .title-actions {
+    width: 100%;
+    justify-content: center;
+    gap: 8px;
+  }
+  .title-screen .play-story,
+  .title-screen .quick-chase {
+    flex: 1 1 140px;
+    max-width: 200px;
+    min-height: 44px;
+    padding: 0.65em 0.9em;
+    font-size: 14.5px;
+  }
+
+  .title-utility {
+    justify-content: center;
+    width: 100%;
+    margin-top: 9px;
+    gap: 8px;
+  }
+  .title-screen .sound-pill,
+  .title-screen .settings-pill {
+    min-height: 36px;
+    padding: 5px 11px;
+    font-size: 0.76rem;
+  }
+
+  .title-links {
+    margin-top: 6px;
+    justify-content: center;
+    gap: 0 9px;
+    font-size: 0.82rem;
+  }
+  .title-links button { padding: 6px 2px; min-height: 36px; }
 }
-@media (max-height: 540px) and (min-aspect-ratio: 1/1) {
-  .title-screen { padding: 15px 5vw; }
-  .title-screen p { margin: .8em 0; font-size: 14px; }
-  .title-links { font-size: 14px; }
-  .title-panel button[data-ch] { padding: 6px 0; }
-  .title-intro { width: 55vw; }
-  .title-screen #menuSound { margin-top: .25em; }
-  .title-screen .play-story, .title-screen .quick-chase { padding: .65em 1em; }
-  .title-panel { position: relative; }
+
+/* Short landscape phones */
+@media (max-height: 540px) and (min-width: 560px) {
+  .title-screen { padding: 14px 24px; }
+  .title-layout {
+    grid-template-columns: 1.1fr 0.78fr;
+    gap: 20px;
+  }
+  .tribute-hero { width: min(34vw, 240px); padding: 5px; }
+  .tribute-plaque { padding: 6px 4px 2px; }
+  .tribute-name { font-size: 18px; }
+  .tribute-credit { font-size: 0.6rem; }
+  .title-intro h1 { font-size: clamp(38px, 11vh, 64px); }
+  .title-premise { margin: 0.55em 0 0.75em; font-size: 13px; }
+  .title-screen .play-story,
+  .title-screen .quick-chase { min-height: 40px; padding: 0.55em 1em; font-size: 14px; }
+  .title-utility { margin-top: 8px; }
+  .title-links { margin-top: 4px; font-size: 13px; }
 }

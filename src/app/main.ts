@@ -425,14 +425,16 @@ function renderOverlay(
             <button id="titleBtn" class="btn">Main Menu</button>
           </div>
           <div style="font-size:0.68rem; color:#9aa8b2; border-top:1px solid rgba(255,255,255,0.1); padding-top:8px;">
-            3D Cast: <a href="https://vinish.dev/free-3d-models/casual-people" target="_blank" rel="noopener" style="color:#eab44c">Vinish (vinish.dev)</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#eab44c">CC BY 4.0</a> · Modified for seated poses &amp; animation
+            Tribute photo: <a href="https://commons.wikimedia.org/wiki/File:Salman_Khan.jpg" target="_blank" rel="noopener" style="color:#eab44c">Bollywood Hungama</a> (CC BY 3.0) · Cast: <a href="https://grab3d.com/models/characters/" target="_blank" rel="noopener" style="color:#eab44c">Grab3D</a> (CC0) · Fallback: <a href="https://vinish.dev/free-3d-models/casual-people" target="_blank" rel="noopener" style="color:#eab44c">Vinish</a> (CC BY 4.0)
           </div>
         </div>
       </div>
     `;
     for (const [id] of volumes) {
       const slider = root.querySelector<HTMLInputElement>("#" + id)!;
-      slider.onchange = () => app.updateSettings({ [id]: slider.valueAsNumber / 100 });
+      const onChange = () => app.updateSettings({ [id]: slider.valueAsNumber / 100 });
+      slider.oninput = onChange;
+      slider.onchange = onChange;
     }
     root.querySelector("#storyVoice")?.addEventListener("change", e =>
       app.updateSettings({ storyVoice: (e.target as HTMLInputElement).checked }));
