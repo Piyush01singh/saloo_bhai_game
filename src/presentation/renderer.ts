@@ -19,6 +19,7 @@ import { loadSurfaceTextures, worldUniforms } from "./gfx/surfaces";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
   buildJeepVisual,
+  setJeepVisualPaint,
   buildPursuitUnitMesh,
   buildTrafficMesh,
   buildWildlifeMesh,
@@ -57,6 +58,9 @@ export class NoorabadRenderer implements RendererPort {
   private anchor = new THREE.Vector3();
   private jeepQuat = new THREE.Quaternion();
   private vehicleLift = 0;
+  private swing = 0;
+  private boom = new THREE.Vector3();
+  private probe = new THREE.Vector3();
   private humanRigs = new Map<string, HumanRig | GltfHumanRig>();
   private trafficMeshes = new Map<string, THREE.Group>();
   private wildlifeMeshes = new Map<string, THREE.Group>();
@@ -223,6 +227,11 @@ export class NoorabadRenderer implements RendererPort {
     this.post.setQuality(tier);
     this.reflection.setScale(tier === "high" ? 0.34 : tier === "medium" ? 0.25 : 0);
     if (this.container) this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+  }
+
+  /** Garage paint for the player's jeep; null restores the factory red. */
+  setJeepPaint(hex: string | null): void {
+    setJeepVisualPaint(this.jeepVis, hex);
   }
 
   addOrbitDelta(dx: number, dy: number): void {
@@ -679,15 +688,8 @@ export class NoorabadRenderer implements RendererPort {
     this.lastCamPos.lerp(desiredPos, chasing ? 1 - Math.pow(0.78, dt * 60) : follow);
     this.lastCamTarget.lerp(desiredTarget, follow);
     this.camera.position.copy(this.lastCamPos);
-    // Cut in front of any wall between the jeep and the lens. Scripted shots are placed by hand.
-    if (chasing || snapshot.playerOnFoot) {
-      this.anchor.set(focus.x, 1.7, focus.z);
-      const hit = firstSolidHit(this.anchor, this.camera.position, this.env.solids);
-      if (hit < 1) {
-        this.camera.position.lerpVectors(this.anchor, this.lastCamPos, Math.max(0.12, hit - 0.02));
-        this.camera.position.y += (1 - hit) * 1.6;
-      }
-    }
+    // Keep a clear line to the jeep. Scripted shots are placed by hand.
+    if (chasing || snapshot.playerOnFoot) this.avoidWalls(focus.x, focus.z, dt);
     // Ride up over any vehicle that has tucked in between the lens and the jeep.
     let blocked = 0;
     if (chasing) {
@@ -805,6 +807,38 @@ export class NoorabadRenderer implements RendererPort {
     }
   }
 
+  /**
+   * If a wall is behind the jeep, swing the camera round it to the clearest side. Only what is left
+   * over is taken up by moving closer, and the lens never climbs high enough to meet a canopy.
+   */
+  private avoidWalls(x: number, z: number, dt: number): void {
+    const anchor = this.anchor.set(x, 1.7, z);
+    const offset = this.boom.copy(this.camera.position).sub(anchor);
+    const clearance = (angle: number) => {
+      this.probe.copy(offset).applyAxisAngle(THREE.Object3D.DEFAULT_UP, angle).add(anchor);
+      return firstSolidHit(anchor, this.probe, this.env.solids, 0.9);
+    };
+    let want = 0;
+    if (clearance(0) < 0.8) {
+      let best = -Infinity;
+      for (const angle of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6]) {
+        // Prefer small swings, and the side already chosen, so the view does not flip about.
+        const score = Math.min(0.85, clearance(angle)) - Math.abs(angle) * 0.07 - Math.abs(angle - this.swing) * 0.05;
+        if (score > best) {
+          best = score;
+          want = angle;
+        }
+      }
+    }
+    this.swing += (want - this.swing) * (1 - Math.exp(-dt * 3.5));
+    const hit = clearance(this.swing);
+    this.camera.position.copy(this.probe);
+    if (hit < 1) {
+      this.camera.position.lerpVectors(anchor, this.probe, Math.max(0.3, hit - 0.03));
+      this.camera.position.y = Math.min(3.2, this.camera.position.y + (1 - hit) * 0.9);
+    }
+  }
+
   private leaveMenu(): void {
     if (!this.menuActive) return;
     this.menuActive = false;
@@ -813,6 +847,7 @@ export class NoorabadRenderer implements RendererPort {
     this.actorGroup.visible = this.dynamicGroup.visible = this.contactShadows.visible = true;
     this.camera.clearViewOffset();
     this.rig.reset();
+    this.swing = this.vehicleLift = 0;
     this.lastView = "";
   }
 

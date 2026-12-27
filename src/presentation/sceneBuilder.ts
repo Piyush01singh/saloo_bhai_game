@@ -404,7 +404,14 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     ceilingFan,
     peacockVane,
     lamps,
-    solids: [...NOORABAD_BUILDINGS.map((b) => b.bounds), ...backdrop.map((b) => b.bounds)],
+    solids: [
+      ...NOORABAD_BUILDINGS.map((b) => b.bounds),
+      ...backdrop.map((b) => b.bounds),
+      // Overhangs: pharmacy walkway, cinema marquee and studio roof.
+      { minX: 5.5, maxX: 47.5, minY: 3.4, maxY: 4, minZ: 32.6, maxZ: 36.9 },
+      { minX: -8.3, maxX: 8.3, minY: 4.2, maxY: 5.1, minZ: 3, maxZ: 8.6 },
+      { minX: 143, maxX: 157, minY: 4.6, maxY: 5, minZ: 16, maxZ: 28 }
+    ],
     cullGroups: [
       { group: garageGroup, centerX: 50, centerZ: -28, radius: 135 },
       { group: studioGroup, centerX: 150, centerZ: 26, radius: 145 },

@@ -17,19 +17,29 @@ export const FINISH = {
   vinyl: [0.55, 0.05, 0.25] as Finish
 };
 
-export type VehicleMaterial = THREE.MeshPhysicalMaterial & { userData: { damage: { value: number } } };
+export const FACTORY_RED = "#a3120f";
+
+export type VehicleMaterial = THREE.MeshPhysicalMaterial & {
+  userData: { damage: { value: number }; paint: { value: THREE.Color } };
+};
 
 export function createVehicleMaterial(): VehicleMaterial {
   const mat = new THREE.MeshPhysicalMaterial({ vertexColors: true, clearcoat: 1, clearcoatRoughness: 0.08 }) as VehicleMaterial;
   const damage = { value: 0 };
   mat.userData.damage = damage;
+  // Garage paints swap every factory-red vertex for this colour.
+  const paint = { value: new THREE.Color(FACTORY_RED) };
+  mat.userData.paint = paint;
+  const factory = { value: new THREE.Color(FACTORY_RED) };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       uLightField: worldUniforms.uLightField,
       uLightRect: worldUniforms.uLightRect,
       uLightGain: worldUniforms.uLightGain,
       uNoise: worldUniforms.uNoise,
-      uDamage: damage
+      uDamage: damage,
+      uPaint: paint,
+      uFactory: factory
     });
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -60,6 +70,8 @@ export function createVehicleMaterial(): VehicleMaterial {
          uniform vec4 uLightRect;
          uniform float uLightGain;
          uniform float uDamage;
+         uniform vec3 uPaint;
+         uniform vec3 uFactory;
          varying vec3 vSurf;
          varying vec3 vWPos;
          varying vec3 vLocal;`
@@ -67,6 +79,7 @@ export function createVehicleMaterial(): VehicleMaterial {
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
+         if (distance(vColor.rgb, uFactory) < 0.004) diffuseColor.rgb = uPaint;
          float scrape = 0.0;
          if (uDamage > 0.01) {
            vec2 dp = vec2(vLocal.z + vLocal.x * 0.7, vLocal.y * 2.6);

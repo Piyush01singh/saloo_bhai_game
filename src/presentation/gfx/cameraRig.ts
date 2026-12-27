@@ -5,7 +5,8 @@ const BASE_FOV = 58;
 
 /**
  * Earliest fraction (0..1) along from->to that enters any solid box, padded by `pad`.
- * Returns 1 when the path is clear.
+ * Returns 1 when the path is clear. A box whose padded skin already holds `from` is tested unpadded,
+ * so a jeep parked against a wall still sees that wall.
  */
 export function firstSolidHit(from: THREE.Vector3, to: THREE.Vector3, solids: readonly AABB[], pad = 0.35): number {
   let best = 1;
@@ -13,12 +14,15 @@ export function firstSolidHit(from: THREE.Vector3, to: THREE.Vector3, solids: re
   const dy = to.y - from.y;
   const dz = to.z - from.z;
   for (const b of solids) {
+    const inside =
+      from.x > b.minX - pad && from.x < b.maxX + pad && from.y > b.minY - pad && from.y < b.maxY + pad && from.z > b.minZ - pad && from.z < b.maxZ + pad;
+    const skin = inside ? 0.02 : pad;
     let t0 = 0;
     let t1 = best;
     const axes = [
-      [from.x, dx, b.minX - pad, b.maxX + pad],
-      [from.y, dy, b.minY - pad, b.maxY + pad],
-      [from.z, dz, b.minZ - pad, b.maxZ + pad]
+      [from.x, dx, b.minX - skin, b.maxX + skin],
+      [from.y, dy, b.minY - skin, b.maxY + skin],
+      [from.z, dz, b.minZ - skin, b.maxZ + skin]
     ];
     let miss = false;
     for (const [o, d, lo, hi] of axes) {

@@ -4,7 +4,7 @@ import { createPlateTexture } from "./textures";
 import { radialTexture, REFLECT_LAYER } from "./gfx/common";
 import { MeshBatch, rgb, trs, type Color3 } from "./gfx/kit";
 import {
-  addWheel, arc, contactShadow, createVehicleMaterial, FINISH, headlightBeams, headlightPool, lightMesh,
+  addWheel, arc, contactShadow, createVehicleMaterial, FACTORY_RED, FINISH, headlightBeams, headlightPool, lightMesh,
   sideProfile, VehicleBatch, type VehicleMaterial
 } from "./gfx/vehicleKit";
 
@@ -31,7 +31,7 @@ export interface JeepVisual {
   beams: THREE.Object3D;
 }
 
-const RED = rgb("#a3120f");
+const RED = rgb(FACTORY_RED);
 const DARK = rgb("#1b1d20");
 const CHROME = rgb("#d6dbe0");
 const VINYL = rgb("#3a2016");
@@ -308,7 +308,7 @@ export function buildJeepVisual(): JeepVisual {
   chassis.add(earthStrap);
 
   const flap = new VehicleBatch();
-  flap.soft(0, 0, 0, 0.52, 0.14, 0.035, rgb("#8d1512"), FINISH.paint, 0.012);
+  flap.soft(0, 0, 0, 0.52, 0.14, 0.035, RED, FINISH.paint, 0.012);
   flap.box(0, 0.035, -0.022, 0.08, 0.018, 0.012, CHROME, FINISH.chrome);
   const dashPanel = flap.mesh(body);
   dashPanel.position.set(0.36, 1.0, 0.49);
@@ -412,11 +412,16 @@ export function buildJeepVisual(): JeepVisual {
 
 const tmpQuat = new THREE.Quaternion();
 
+/** Recolours the body paint; null restores the factory red. */
+export function setJeepVisualPaint(vis: JeepVisual, hex: string | null): void {
+  vis.body.userData.paint.value.set(hex ?? FACTORY_RED);
+}
+
 export function updateJeepVisual(vis: JeepVisual, jeep: JeepState, timeSec = 0): void {
   vis.root.position.set(jeep.position.x, jeep.rotation ? jeep.position.y : 0, jeep.position.z);
-  vis.chassis.position.y = jeep.suspensionY;
+  // With a physics rotation the pose is complete: adding suspension, pitch or roll would double it.
+  vis.chassis.position.y = jeep.rotation ? 0 : jeep.suspensionY;
   if (jeep.rotation) {
-    // The physics body already carries pitch and roll.
     vis.root.quaternion.copy(tmpQuat.set(jeep.rotation.x, jeep.rotation.y, jeep.rotation.z, jeep.rotation.w).normalize());
     vis.chassis.rotation.set(0, 0, 0);
   } else {
