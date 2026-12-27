@@ -87,7 +87,7 @@ export const SCENES: readonly SceneDef[] = [
         hi: "शहर की बसों का शोर पीछे छूट गया। ऊपर सर्वे बालकनी से पूरा पुल दिखता है।",
         en: "The city bus horns fade behind us. From the survey balcony above, the whole bridge fits.",
         startSec: 0,
-        durationSec: 5.5
+        durationSec: 5.9
       }
     ]
   },
@@ -155,7 +155,7 @@ export const SCENES: readonly SceneDef[] = [
         hi: "आज दोपहर मैंने ही आख़िरी रील केस से निकाली थी। सोचा था एक और रात चुप रह लूँगा।",
         en: "I took the last reel out of its case this afternoon. I thought I could get through one more night without telling you this.",
         startSec: 0,
-        durationSec: 4.5
+        durationSec: 4.7
       },
       {
         id: "o2",

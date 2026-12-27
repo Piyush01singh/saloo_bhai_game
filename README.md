@@ -69,6 +69,6 @@ Before claiming final visual/mobile release readiness:
 
 Select **Preview sound** to test the rain and latch effect on the menu. Starting a chapter, Free Drive or Quick Chase also starts sound. If the browser interrupts playback, select **Enable sound** or interact with the game again. Press **Esc** to adjust master volume, rain and road noise, dialogue level and story narration. Settings are saved on the current device when browser storage is available.
 
-Story narration uses an installed local Hindi or English voice when available. Bilingual mode prefers Hindi. Private scenes and non-speaking film captions stay subtitled. Chase reactions use optional local recordings configured in the pause menu. The game bundles no actor voice recordings.
+Kabir, Meera, Raghu, the police radio and the fictional rival Vikram Rawat speak bundled Hindi clips made with free synthetic voices. `src/presentation/voiceDirector.ts` picks each line from what is happening in the game: every event has a priority, a cooldown and an expiry, so a line that would come late is dropped. The pause menu lets you replace any moment with a clip of your own, which stays on your device. Private scenes and silent film captions stay subtitled.
 
 The three leads stream first, followed by two shared street models. Low quality reduces draw distance, reflections and shadows while retaining the same cast. A failed model request falls back to the older rig and then the procedural character. See [asset credits and rebuild instructions](CREDITS.md).

@@ -1,3 +1,4 @@
+import { voiceOutput } from "./voicePlayer";
 import type { AudioPort, SettingsDTO, SimulationSnapshot } from "../contracts";
 
 /**
@@ -15,6 +16,11 @@ export class ProceduralAudio implements AudioPort {
   private siren: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private engineSub: OscillatorNode | null = null;
+  private skidGain: GainNode | null = null;
+  private skidFilter: BiquadFilterNode | null = null;
+  private nitroGain: GainNode | null = null;
+  private lastCrash = -1;
   private noise: AudioBuffer | null = null;
   private lastStep = 0;
   private masterLevel = 0.7;
@@ -56,7 +62,14 @@ export class ProceduralAudio implements AudioPort {
       limiter.threshold.value = -9;
       limiter.knee.value = 5;
       limiter.ratio.value = 12;
-      master.connect(limiter).connect(ctx.destination);
+      limiter.connect(ctx.destination);
+      // Everything except voices passes the duck stage, so speech stays clear over engine and siren.
+      const duck = ctx.createGain();
+      duck.gain.value = 1;
+      master.connect(duck).connect(limiter);
+      voiceOutput.ctx = ctx;
+      voiceOutput.out = limiter;
+      voiceOutput.duck = (on) => duck.gain.setTargetAtTime(on ? 0.42 : 1, ctx.currentTime, on ? 0.05 : 0.25);
       this.ambience = ctx.createGain();
       this.ambience.gain.value = this.ambienceLevel;
       this.ambience.connect(master);
@@ -114,7 +127,30 @@ export class ProceduralAudio implements AudioPort {
       engFilter.connect(engGain);
       engGain.connect(master);
       osc.start();
+      // Half-order pulse gives the low four-cylinder throb that a single oscillator lacks.
+      const sub = ctx.createOscillator();
+      sub.type = "square";
+      sub.frequency.value = 27;
+      sub.connect(engFilter);
+      sub.start();
+      this.engineSub = sub;
       this.engineOsc = osc;
+
+      const skidFilter = ctx.createBiquadFilter();
+      skidFilter.type = "bandpass";
+      skidFilter.frequency.value = 1150;
+      skidFilter.Q.value = 5;
+      this.skidGain = ctx.createGain();
+      this.skidGain.gain.value = 0;
+      rainSrc.connect(skidFilter).connect(this.skidGain).connect(master);
+      this.skidFilter = skidFilter;
+
+      const nitroFilter = ctx.createBiquadFilter();
+      nitroFilter.type = "highpass";
+      nitroFilter.frequency.value = 1900;
+      this.nitroGain = ctx.createGain();
+      this.nitroGain.gain.value = 0;
+      rainSrc.connect(nitroFilter).connect(this.nitroGain).connect(master);
       this.engineGain = engGain;
 
       this.unlocked = true;
@@ -145,10 +181,22 @@ export class ProceduralAudio implements AudioPort {
     const now = this.ctx.currentTime;
     const jeep = snapshot.jeep;
     const driving = !menu && !snapshot.playerOnFoot && jeep.starterReady;
-    const speed = driving ? Math.min(1, Math.abs(jeep.speed) / 16.5) : 0;
+    const speed = driving ? Math.min(1, Math.abs(jeep.speed) / 27) : 0;
     this.rainGain?.gain.setTargetAtTime(0.065 + snapshot.rainIntensity * 0.34, now, 0.2);
     this.tyres?.gain.setTargetAtTime(speed * (0.33 + snapshot.rainIntensity * 0.24), now, 0.1);
     this.engineOsc?.frequency.setTargetAtTime(43 + jeep.engineRpm * 0.024, now, 0.06);
+    this.engineSub?.frequency.setTargetAtTime((43 + jeep.engineRpm * 0.024) / 2, now, 0.06);
+    // Only real sideways tyre motion squeals; wet roads hiss lower and softer.
+    const slip = driving && Math.abs(jeep.speed) > 2 ? Math.min(1, Math.max(0, (Math.abs(jeep.slip ?? 0) - 1.6) / 6)) : 0;
+    this.skidGain?.gain.setTargetAtTime(slip * (0.62 - snapshot.rainIntensity * 0.25), now, slip > 0 ? 0.04 : 0.12);
+    this.skidFilter?.frequency.setTargetAtTime(1150 - snapshot.rainIntensity * 260 + slip * 380, now, 0.08);
+    this.nitroGain?.gain.setTargetAtTime(driving && jeep.nitroActive ? 0.3 : 0, now, 0.08);
+    if (!menu) {
+      for (const e of snapshot.lastEvents ?? []) {
+        if (e.type === "VehicleImpact") this.crash(e.strength, e.with === "prop");
+        else if (e.type === "NearMiss") this.whoosh();
+      }
+    }
     this.engineFilter?.frequency.setTargetAtTime(280 + 480 * jeep.throttle + speed * 180, now, 0.08);
     this.engineGain?.gain.setTargetAtTime(driving ? 0.13 + speed * 0.06 + jeep.throttle * 0.07 : 0, now, 0.09);
 
@@ -169,6 +217,40 @@ export class ProceduralAudio implements AudioPort {
       this.lastStep = snapshot.activeTimeSec;
       this.footstep(snapshot.rainIntensity);
     }
+  }
+
+  private burst(type: BiquadFilterType, from: number, to: number, level: number, seconds: number, delay = 0): void {
+    if (!this.ctx || !this.noise || !this.masterGain || this.paused) return;
+    const at = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.setValueAtTime(from, at);
+    filter.frequency.exponentialRampToValueAtTime(to, at + seconds);
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(level, at);
+    env.gain.exponentialRampToValueAtTime(0.001, at + seconds);
+    src.connect(filter).connect(env).connect(this.masterGain);
+    src.start(at, Math.random(), seconds + 0.05);
+  }
+
+  /** Thud, sheet metal and debris, all scaled by the contact impulse. */
+  private crash(strength: number, light: boolean): void {
+    if (!this.ctx || strength <= 0.03) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastCrash < 0.09) return;
+    this.lastCrash = now;
+    const s = Math.min(1, strength);
+    this.burst("lowpass", light ? 1500 : 620 + s * 900, light ? 300 : 90, 0.35 + s * 1.1, 0.16 + s * 0.3);
+    if (light) { this.tone(190 + Math.random() * 90, 0.09, "triangle", 0.12 + s * 0.2); return; }
+    this.tone(62 - s * 16, 0.2 + s * 0.22, "sine", 0.3 + s * 0.5);
+    if (s > 0.3) for (const f of [317, 523, 811]) this.tone(f * (0.94 + Math.random() * 0.12), 0.1 + s * 0.24, "square", 0.03 * s);
+    if (s > 0.55) this.burst("highpass", 5200, 2600, 0.4 * s, 0.6, 0.05);
+  }
+
+  private whoosh(): void {
+    this.burst("bandpass", 420, 1900, 0.75, 0.32);
   }
 
   private footstep(wet: number): void {
@@ -203,8 +285,8 @@ export class ProceduralAudio implements AudioPort {
   }
 
   playHorn(short = true): void {
-    this.tone(392, short ? 0.14 : 0.35, "sawtooth", 0.08);
-    this.tone(494, short ? 0.14 : 0.35, "sawtooth", 0.06);
+    this.tone(392, short ? 0.22 : 0.5, "sawtooth", 0.1);
+    this.tone(494, short ? 0.22 : 0.5, "sawtooth", 0.08);
   }
 
   playTap(): void {
