@@ -7,7 +7,7 @@ import { InputController } from "../src/presentation/input";
 
 vi.mock("../src/presentation/renderer", () => ({
   NoorabadRenderer: class {
-    mount() {} resetOrbit() {} render() {} setShot() {} dispose() {} applyQuality() {} setPhysicsBackend() {}
+    mount() {} resetOrbit() {} render() {} setShot() {} dispose() {} applyQuality() {} setPhysicsBackend() {} ensureCastLoaded() {}
   }
 }));
 

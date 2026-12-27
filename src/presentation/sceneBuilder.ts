@@ -1,5 +1,6 @@
 import { dressStreets } from "./streets";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS, NOORABAD_ROADS, NOORABAD_SPEED_HUMPS } from "../systems/world/noorabad";
 import {
   createBrickTexture,
@@ -73,27 +74,33 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
     metalness: 0.45
   });
 
-  // Roads + batched centre-line dashes (1 draw call instead of ~100!)
+  // Roads merged by material (3 draw calls instead of ~20!) + batched centre-line dashes (1 draw call!)
   const dashMatrices: THREE.Matrix4[] = [];
   const dashTmp = new THREE.Object3D();
+  const roadAsphaltGeos: THREE.BufferGeometry[] = [];
+  const roadForestGeos: THREE.BufferGeometry[] = [];
+  const roadBridgeGeos: THREE.BufferGeometry[] = [];
   for (const r of NOORABAD_ROADS) {
     const dx = r.b.x - r.a.x;
     const dz = r.b.z - r.a.z;
     const len = Math.hypot(dx, dz);
     const angle = Math.atan2(dx, dz);
-    const mat = r.kind === "forest" ? forestRoadMat : r.kind === "bridge" ? bridgeDeckMat : roadMat;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(r.width, 0.06, len + 2.2), mat);
-    if (mat === roadMat) {
+    const rGeo = new THREE.BoxGeometry(r.width, 0.06, len + 2.2);
+    if (r.kind !== "forest" && r.kind !== "bridge") {
       // Keep one texture tile near five metres on all streets, even the long bazaar.
-      const uv = mesh.geometry.attributes.uv;
+      const uv = rGeo.attributes.uv;
       for (let i = 0; i < uv.count; i++) {
         uv.setXY(i, uv.getX(i) * r.width / 5, uv.getY(i) * (len + 2.2) / 5);
       }
     }
-    mesh.position.set((r.a.x + r.b.x) / 2, r.kind === "bridge" ? 0.02 : 0.0, (r.a.z + r.b.z) / 2);
-    mesh.rotation.y = angle;
-    mesh.receiveShadow = true;
-    root.add(mesh);
+    dashTmp.position.set((r.a.x + r.b.x) / 2, r.kind === "bridge" ? 0.02 : 0.0, (r.a.z + r.b.z) / 2);
+    dashTmp.rotation.set(0, angle, 0);
+    dashTmp.scale.set(1, 1, 1);
+    dashTmp.updateMatrix();
+    rGeo.applyMatrix4(dashTmp.matrix);
+    if (r.kind === "forest") roadForestGeos.push(rGeo);
+    else if (r.kind === "bridge") roadBridgeGeos.push(rGeo);
+    else roadAsphaltGeos.push(rGeo);
 
     if (len > 14 && r.kind !== "lane") {
       const dashCount = Math.floor(len / 7);
@@ -105,6 +112,20 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
         dashTmp.updateMatrix();
         dashMatrices.push(dashTmp.matrix.clone());
       }
+    }
+  }
+  for (const [geos, mat] of [
+    [roadAsphaltGeos, roadMat],
+    [roadForestGeos, forestRoadMat],
+    [roadBridgeGeos, bridgeDeckMat]
+  ] as [THREE.BufferGeometry[], THREE.Material][]) {
+    if (geos.length === 0) continue;
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (merged) {
+      const m = new THREE.Mesh(merged, mat);
+      m.receiveShadow = true;
+      root.add(m);
     }
   }
   if (dashMatrices.length > 0) {
@@ -135,22 +156,39 @@ export function buildNoorabadEnvironment(): NoorabadSceneRefs {
 
   dressStreets(root);
 
-  // Building shells
+  // Building shells merged by material (3 draw calls instead of ~18!)
   const brickTex = createBrickTexture();
   const plasterMat = new THREE.MeshStandardMaterial({ color: "#c2b69e", roughness: 0.88 });
   const brickMat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.86 });
   const darkWallMat = new THREE.MeshStandardMaterial({ color: "#4d504c", roughness: 0.85 });
+  const plasterGeos: THREE.BufferGeometry[] = [];
+  const brickGeos: THREE.BufferGeometry[] = [];
+  const darkGeos: THREE.BufferGeometry[] = [];
 
   for (const b of NOORABAD_BUILDINGS) {
     const w = b.bounds.maxX - b.bounds.minX;
     const h = b.bounds.maxY - b.bounds.minY;
     const d = b.bounds.maxZ - b.bounds.minZ;
-    const mat = b.id.includes("depot") ? brickMat : b.id.includes("studio") ? darkWallMat : plasterMat;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    mesh.position.set((b.bounds.minX + b.bounds.maxX) / 2, h / 2, (b.bounds.minZ + b.bounds.maxZ) / 2);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    root.add(mesh);
+    const bGeo = new THREE.BoxGeometry(w, h, d);
+    bGeo.translate((b.bounds.minX + b.bounds.maxX) / 2, h / 2, (b.bounds.minZ + b.bounds.maxZ) / 2);
+    if (b.id.includes("depot")) brickGeos.push(bGeo);
+    else if (b.id.includes("studio")) darkGeos.push(bGeo);
+    else plasterGeos.push(bGeo);
+  }
+  for (const [geos, mat] of [
+    [plasterGeos, plasterMat],
+    [brickGeos, brickMat],
+    [darkGeos, darkWallMat]
+  ] as [THREE.BufferGeometry[], THREE.Material][]) {
+    if (geos.length === 0) continue;
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (merged) {
+      const m = new THREE.Mesh(merged, mat);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      root.add(m);
+    }
   }
 
   // === NAAZ CINEMA (iconic hero landmark) ===

@@ -47,6 +47,8 @@ export class NoorabadRenderer implements RendererPort {
   private moonLight: THREE.DirectionalLight;
   private lastView = "";
   private physicsBackend: "rapier" | "fallback" = "fallback";
+  private castStreamingStarted = false;
+  private upgradeQueue = new Set<string>();
   private tmpLandmark = new THREE.Vector3();
   private camFwd = new THREE.Vector3();
   private wheel10World = new THREE.Vector3();
@@ -56,6 +58,18 @@ export class NoorabadRenderer implements RendererPort {
 
   setPhysicsBackend(backend: "rapier" | "fallback"): void {
     this.physicsBackend = backend;
+  }
+
+  ensureCastLoaded(): void {
+    if (this.castStreamingStarted) return;
+    this.castStreamingStarted = true;
+    // Stream leads first, then shared street walkers; stagger GLB rig creation 1/frame in render().
+    void this.castLib.preload((key) => {
+      for (const [id, pending] of this.pendingRigs) {
+        if (pending !== key) continue;
+        this.upgradeQueue.add(id);
+      }
+    });
   }
 
   setShot(scene: SceneDef | null, elapsed: number, speaker = ""): void {
@@ -99,17 +113,7 @@ export class NoorabadRenderer implements RendererPort {
 
     this.jeepVis = buildJeepVisual();
     this.scene.add(this.jeepVis.root);
-
-    // Stream leads first. Keep stable identities when adaptive quality changes.
-    void this.castLib.preload(key => {
-      for (const [id, pending] of this.pendingRigs) {
-        if (pending !== key) continue;
-        const rig = this.humanRigs.get(id);
-        if (rig) this.scene.remove(rig.root);
-        this.humanRigs.delete(id);
-        this.pendingRigs.delete(id);
-      }
-    });
+    // Cast streaming is deferred until gameplay starts via ensureCastLoaded() (zero pre-Play GLB transfer!)
   }
 
   mount(container: HTMLElement): void {
@@ -229,13 +233,14 @@ export class NoorabadRenderer implements RendererPort {
     this.jeepVis.steeringWheel.localToWorld(this.wheel2World);
     this.jeepVis.mirror.getWorldPosition(this.mirrorWorld);
 
-    // Sync actors (leads always active; prioritize closest in-view Indian street walkers for crisp detail + low lag!)
+    // Sync actors (leads always active; stagger GLB rig creation to 1/frame to eliminate shader-compile stalls!)
     const activeActorIds = new Set<string>();
     let visibleCast = 0;
     let visibleExtras = 0;
+    let gltfCreatedThisFrame = 0;
     this.contactShadows.count = 0;
-    const maxDistance = this.currentTier === "low" ? 24 : this.currentTier === "medium" ? 36 : 50;
-    const maxVisibleExtras = this.currentTier === "low" ? 4 : this.currentTier === "medium" ? 6 : 9;
+    const maxDistance = this.currentTier === "low" ? 24 : this.currentTier === "medium" ? 36 : 48;
+    const maxVisibleExtras = this.currentTier === "low" ? 4 : this.currentTier === "medium" ? 6 : 8;
     this.camera.getWorldDirection(this.camFwd);
 
     // Pre-sort actor references by distance to camera so nearest walkers always claim visible slots
@@ -265,11 +270,40 @@ export class NoorabadRenderer implements RendererPort {
         visibleExtras++;
       }
 
+      // Stagger fallback->GLB upgrades to at most 1 per frame so shader/texture uploads never bunch into a multi-second hitch
+      if (rig && this.upgradeQueue.has(actor.id) && gltfCreatedThisFrame < 1) {
+        this.upgradeQueue.delete(actor.id);
+        this.pendingRigs.delete(actor.id);
+        const upgraded = this.castLib.instantiate(actor);
+        if (upgraded) {
+          this.scene.remove(rig.root);
+          rig = upgraded;
+          this.humanRigs.set(actor.id, rig);
+          this.scene.add(rig.root);
+          gltfCreatedThisFrame++;
+        }
+      }
+
       const newlyVisible = !rig?.root.visible;
       if (!rig) {
-        rig = this.castLib.instantiate(actor) ?? buildHumanRig(actor);
         const key = selectCastModelForActor(actor);
-        if (key && !("isGltf" in rig)) this.pendingRigs.set(actor.id, key);
+        if (key && gltfCreatedThisFrame < 1 && this.castLib.hasModel(key)) {
+          const gltfRig = this.castLib.instantiate(actor);
+          if (gltfRig) {
+            rig = gltfRig;
+            gltfCreatedThisFrame++;
+          }
+        }
+        // Only build the multi-mesh procedural fallback immediately for leads or sleeping/child rigs.
+        // Non-lead walkers wait 1-3 frames for their compact 1-mesh GLB instead of creating ~25 draw calls each!
+        if (!rig && (actor.role === "lead" || !key)) {
+          rig = buildHumanRig(actor);
+          if (key) {
+            this.pendingRigs.set(actor.id, key);
+            this.upgradeQueue.add(actor.id);
+          }
+        }
+        if (!rig) continue;
         this.humanRigs.set(actor.id, rig);
         this.scene.add(rig.root);
       }
@@ -286,8 +320,8 @@ export class NoorabadRenderer implements RendererPort {
       }
       // Throttle distant non-lead animation updates while keeping close-ups & leads smooth every frame
       if (!newlyVisible && actor.role !== "lead") {
-        if (distance > 24 && snapshot.tick % 4) continue;
-        if (distance > 16 && snapshot.tick % 2) continue;
+        if (distance > 20 && snapshot.tick % 4) continue;
+        if (distance > 14 && snapshot.tick % 2) continue;
       }
       let effectiveActor = actor;
       if (bridge || (actor.pose === "sit" && actor.inVehicle)) {

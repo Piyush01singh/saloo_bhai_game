@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { NOORABAD_BUILDINGS } from "../systems/world/noorabad";
 import {
   createAwningTexture,
@@ -55,6 +56,8 @@ export function dressStreets(root: THREE.Group): void {
   const decoBandMats: THREE.Matrix4[] = [];
   const curveBalcMats: THREE.Matrix4[] = [];
   const curveBandMats: THREE.Matrix4[] = [];
+  const colabaGeos: THREE.BufferGeometry[] = [];
+  const decoGeos: THREE.BufferGeometry[] = [];
 
   function addFacade(
     x: number,
@@ -71,10 +74,13 @@ export function dressStreets(root: THREE.Group): void {
     for (let i = 0; i < uv.count; i++) {
       uv.setX(i, tileOffset * 0.25 + repeat * uv.getX(i));
     }
-    const mesh = new THREE.Mesh(geo, style === "colaba" ? colabaMat : decoMat);
-    mesh.position.set(x, height / 2, z);
-    mesh.rotation.y = angle;
-    root.add(mesh);
+    tmp.position.set(x, height / 2, z);
+    tmp.rotation.set(0, angle, 0);
+    tmp.scale.set(1, 1, 1);
+    tmp.updateMatrix();
+    geo.applyMatrix4(tmp.matrix);
+    if (style === "colaba") colabaGeos.push(geo);
+    else decoGeos.push(geo);
 
     const nx = Math.sin(angle);
     const nz = Math.cos(angle);
@@ -168,6 +174,18 @@ export function dressStreets(root: THREE.Group): void {
         }
       }
     }
+  }
+
+  // Merge all Colaba & Marine Drive facade planes into 2 draw calls total (down from ~52!)
+  if (colabaGeos.length > 0) {
+    const mergedColaba = mergeGeometries(colabaGeos, false);
+    if (mergedColaba) root.add(new THREE.Mesh(mergedColaba, colabaMat));
+    colabaGeos.forEach((g) => g.dispose());
+  }
+  if (decoGeos.length > 0) {
+    const mergedDeco = mergeGeometries(decoGeos, false);
+    if (mergedDeco) root.add(new THREE.Mesh(mergedDeco, decoMat));
+    decoGeos.forEach((g) => g.dispose());
   }
 
   // Batched architectural instances (single draw call per material!)
@@ -324,7 +342,8 @@ export function dressStreets(root: THREE.Group): void {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
   const glow = new THREE.CanvasTexture(canvas);
-  const plane = new THREE.PlaneGeometry();
+  const spillGeos: THREE.BufferGeometry[] = [];
+  const tmpColor = new THREE.Color();
   for (const [x, z, col] of [
     [0, 11, "#fe421c"],
     [22, 22, "#ffbc66"],
@@ -334,20 +353,35 @@ export function dressStreets(root: THREE.Group): void {
     [34, -52, "#ffb352"],
     [36, -90, "#ffcf78"]
   ] as [number, number, string][]) {
-    const spill = new THREE.Mesh(
-      plane,
-      new THREE.MeshBasicMaterial({
-        map: glow,
-        color: col,
-        transparent: true,
-        opacity: 0.2,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false
-      })
+    const gPlane = new THREE.PlaneGeometry(13, 15);
+    gPlane.rotateX(-Math.PI / 2);
+    gPlane.translate(x, 0.052, z);
+    tmpColor.set(col);
+    const vCount = gPlane.attributes.position.count;
+    const cols = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      cols[i * 3] = tmpColor.r;
+      cols[i * 3 + 1] = tmpColor.g;
+      cols[i * 3 + 2] = tmpColor.b;
+    }
+    gPlane.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+    spillGeos.push(gPlane);
+  }
+  const mergedSpills = mergeGeometries(spillGeos, false);
+  spillGeos.forEach((g) => g.dispose());
+  if (mergedSpills) {
+    root.add(
+      new THREE.Mesh(
+        mergedSpills,
+        new THREE.MeshBasicMaterial({
+          map: glow,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.2,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      )
     );
-    spill.rotation.x = -Math.PI / 2;
-    spill.scale.set(13, 15, 1);
-    spill.position.set(x, 0.052, z);
-    root.add(spill);
   }
 }

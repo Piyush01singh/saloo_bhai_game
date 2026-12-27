@@ -192,6 +192,10 @@ export class GltfCastLibrary {
   private cache = new Map<CastModelKey, { gltf: GLTF; scanned: boolean }>();
   private requests = new Map<string, Promise<GLTF>>();
 
+  hasModel(key: CastModelKey): boolean {
+    return this.cache.has(key);
+  }
+
   private load(file: string): Promise<GLTF> {
     const pending = this.requests.get(file);
     if (pending) return pending;

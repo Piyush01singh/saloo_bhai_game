@@ -130,6 +130,24 @@ export class GameApp {
     return this.jeepPhysics.backend;
   }
 
+  private gameplaySystemsStarted = false;
+  private rapierInitPromise: Promise<boolean> | null = null;
+
+  private ensureGameplaySystems(): void {
+    if (this.gameplaySystemsStarted) return;
+    this.gameplaySystemsStarted = true;
+    // Defer heavy GLB cast streaming & Rapier WASM until gameplay actually starts (zero pre-Play bloat!)
+    this.renderer.ensureCastLoaded();
+    this.rapierInitPromise = this.jeepPhysics
+      .init(this.state, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS, NOORABAD_SPEED_HUMPS)
+      .then((ok) => {
+        if (ok) this.jeepPhysics.syncFromSim(this.state);
+        this.renderer.setPhysicsBackend(this.jeepPhysics.backend);
+        return ok;
+      });
+    void this.rapierInitPromise;
+  }
+
   constructor(viewport: HTMLElement, private callbacks: GameAppCallbacks) {
     assertValidContent();
     this.runner = new MissionRunner(ALL_CHAPTERS, ACTION_PRESETS);
@@ -138,10 +156,6 @@ export class GameApp {
     this.syncQuality();
     this.input = new InputController(viewport);
     this.bindWindowEvents();
-    void this.jeepPhysics.init(this.state, NOORABAD_BUILDINGS, NOORABAD_PROTECTED_BAYS, NOORABAD_SPEED_HUMPS).then(() => {
-      this.jeepPhysics.syncFromSim(this.state);
-      this.renderer.setPhysicsBackend(this.jeepPhysics.backend);
-    });
     void this.hydrateFromStorage().finally(() => { this.loading = false; });
   }
 
@@ -442,6 +456,7 @@ export class GameApp {
     this.audio.unlock();
     const ch = this.runner.getChapter(chapterId);
     if (!ch || this.loading || !this.runner.isChapterUnlocked(chapterId)) return;
+    this.ensureGameplaySystems();
     this.leaveRun();
     const resume = !options?.replay && this.campaign?.chapterId === chapterId &&
       !this.campaign.completedChapters.includes(chapterId) &&
@@ -510,6 +525,7 @@ export class GameApp {
 
   startFreeDrive(): void {
     this.leaveRun();
+    this.ensureGameplaySystems();
     this.audio.unlock();
     this.freeDrive = true;
     this.quickChase = false;
@@ -530,6 +546,7 @@ export class GameApp {
 
   startQuickChase(): void {
     this.leaveRun();
+    this.ensureGameplaySystems();
     this.audio.unlock();
     this.freeDrive = true;
     this.quickChase = true;
