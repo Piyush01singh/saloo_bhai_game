@@ -145,6 +145,15 @@ export function buildJeepVisual(): JeepVisual {
     chassis.add(wiper);
   }
 
+  // Tubular bullbar, windshield latches, rear grab handles & exhaust pipe
+  const bullbar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.38, 8), darkMetal);
+  bullbar.rotation.z = Math.PI / 2;
+  bullbar.position.set(0, 0.66, 2.08);
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.36, 8), chrome);
+  exhaust.rotation.x = Math.PI / 2;
+  exhaust.position.set(-0.62, 0.34, -2.02);
+  chassis.add(bullbar, exhaust);
+
   // Rear roll bar (open top!)
   const rollTop = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.07, 0.07), darkMetal);
   rollTop.position.set(0, 1.66, -1.55);
@@ -427,10 +436,17 @@ export function buildTrafficMesh(tv: TrafficVehicleState): THREE.Group {
     part(0,h*.56,0,w+.02,.09,d+.02,accentMat);
     const n = bus ? 8 : 3;
     for(let j=0;j<n;j++) part(0,h*.78,d*.91*(j/(n-1)-.5),w*.96,h*.33,.07,accentMat);
-    if(van) part(0,h*.75,-d*.15,w,h*.46,d*.66,bodyMat);
-    if(auto) part(0,h*.71,-d*.45,w*.98,h*.34,.18,accentMat);
-    const tail = new THREE.MeshBasicMaterial({color:"#ff4931"});
-    for (const side of [-1,1]) part(side*w*.39,h*.38,-d*.502,.14,.12,.05,tail);
+    if (van) part(0, h * 0.75, -d * 0.15, w, h * 0.46, d * 0.66, bodyMat);
+    if (auto) part(0, h * 0.71, -d * 0.45, w * 0.98, h * 0.34, 0.18, accentMat);
+    // Subtle dark driver silhouette visible behind windshield
+    const drv = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.18, 0.32, 4, 6),
+      new THREE.MeshStandardMaterial({ color: "#1d242b", roughness: 0.9 })
+    );
+    drv.position.set(bus ? -w * 0.25 : 0, h * 0.66, d * (bus ? 0.32 : 0.15));
+    g.add(drv);
+    const tail = new THREE.MeshBasicMaterial({ color: "#ff4931" });
+    for (const side of [-1, 1]) part(side * w * 0.39, h * 0.38, -d * 0.502, 0.14, 0.12, 0.05, tail);
   }
 
   // Headlight glow

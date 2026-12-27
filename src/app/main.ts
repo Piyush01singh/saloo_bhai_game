@@ -382,6 +382,9 @@ function renderOverlay(
             <button id="cpBtn" class="btn">Restore Checkpoint</button>
             <button id="titleBtn" class="btn">Main Menu</button>
           </div>
+          <div style="font-size:0.68rem; color:#9aa8b2; border-top:1px solid rgba(255,255,255,0.1); padding-top:8px;">
+            3D Cast: <a href="https://vinish.dev/free-3d-models/casual-people" target="_blank" rel="noopener" style="color:#eab44c">Vinish (vinish.dev)</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#eab44c">CC BY 4.0</a> · Modified for seated poses &amp; animation
+          </div>
         </div>
       </div>
     `;

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { SceneDef, QualityTier, RendererPort, SimulationSnapshot } from "../contracts";
 import { buildHumanRig, updateHumanRig, type HumanRig } from "./humanBuilder";
+import { GltfCastLibrary, updateGltfHumanRig, type GltfHumanRig } from "./gltfCast";
 import { buildNoorabadEnvironment, type NoorabadSceneRefs } from "./sceneBuilder";
 import {
   buildJeepVisual,
@@ -17,7 +18,8 @@ export class NoorabadRenderer implements RendererPort {
   private camera: THREE.PerspectiveCamera;
   private env: NoorabadSceneRefs;
   private jeepVis: JeepVisual;
-  private humanRigs = new Map<string, HumanRig>();
+  private castLib = new GltfCastLibrary();
+  private humanRigs = new Map<string, HumanRig | GltfHumanRig>();
   private trafficMeshes = new Map<string, THREE.Group>();
   private wildlifeMeshes = new Map<string, THREE.Group>();
   private pursuitMeshes = new Map<string, THREE.Group>();
@@ -71,6 +73,17 @@ export class NoorabadRenderer implements RendererPort {
 
     this.jeepVis = buildJeepVisual();
     this.scene.add(this.jeepVis.root);
+
+    // Preload CC BY 4.0 Vinish rigged GLB hero cast asynchronously (procedural rigs act as instant fallback)
+    void this.castLib.preload().then(() => {
+      if (!this.castLib.isReady()) return;
+      for (const [id, rig] of this.humanRigs) {
+        if (!("isGltf" in rig)) {
+          this.scene.remove(rig.root);
+          this.humanRigs.delete(id);
+        }
+      }
+    });
   }
 
   mount(container: HTMLElement): void {
@@ -173,7 +186,7 @@ export class NoorabadRenderer implements RendererPort {
       activeActorIds.add(actor.id);
       let rig = this.humanRigs.get(actor.id);
       if (!rig) {
-        rig = buildHumanRig(actor);
+        rig = this.castLib.instantiate(actor) ?? buildHumanRig(actor);
         this.humanRigs.set(actor.id, rig);
         this.scene.add(rig.root);
       }
@@ -183,19 +196,34 @@ export class NoorabadRenderer implements RendererPort {
       const distance = Math.hypot(actor.position.x - this.camera.position.x,actor.position.z - this.camera.position.z);
       if (distance > 55 && actor.role !== "lead") { rig.root.visible = false; continue; }
       if (distance > 25 && actor.role !== "lead" && snapshot.tick % 4) continue;
-      updateHumanRig(rig, bridge ? { ...actor, pose:"sit", seat:"driver" } : actor, timeSec);
+      const effectiveActor = bridge ? { ...actor, pose: "sit" as const, seat: "driver" as const } : actor;
+      if ("isGltf" in rig) {
+        updateGltfHumanRig(rig, effectiveActor, timeSec);
+      } else {
+        updateHumanRig(rig, effectiveActor, timeSec);
+      }
       if (bridge) {
-        rig.root.position.set(filmX-.1,.72,-86.46);
-        rig.root.rotation.y = -Math.PI/2;
+        rig.root.position.set(filmX - 0.1, 0.72, -86.46);
+        rig.root.rotation.y = -Math.PI / 2;
       }
       if (cut && driver && t < 6.4) {
         const phase = t % 3.2;
-        const reach = Math.min(1,phase*3,Math.max(0,(1.3-phase)*3));
-        rig.leftArm.rotation.x -= 1.43*reach;
-        rig.leftArm.rotation.z = .86*reach;
-        rig.head.rotation.y = .27*Math.sin(phase*1.6);
-        if (phase > 1.1 && phase < 1.43 && rig.rightEye) rig.rightEye.scale.y = .09;
-        for(const beat of [2.15,2.55]) rig.rightArm.rotation.x -= .32*Math.max(0,1-Math.abs(phase-beat)*6);
+        const reach = Math.min(1, phase * 3, Math.max(0, (1.3 - phase) * 3));
+        if ("isGltf" in rig) {
+          if (rig.bones.upperArmL) rig.bones.upperArmL.rotation.x -= 0.78 * reach;
+          if (rig.bones.lowerArmL) rig.bones.lowerArmL.rotation.x -= 0.72 * reach;
+          if (rig.bones.head) rig.bones.head.rotation.y = 0.28 * Math.sin(phase * 1.6);
+          for (const beat of [2.15, 2.55]) {
+            const tap = Math.max(0, 1 - Math.abs(phase - beat) * 6);
+            if (rig.bones.lowerArmR) rig.bones.lowerArmR.rotation.x += 0.34 * tap;
+          }
+        } else {
+          rig.leftArm.rotation.x -= 1.43 * reach;
+          rig.leftArm.rotation.z = 0.86 * reach;
+          rig.head.rotation.y = 0.27 * Math.sin(phase * 1.6);
+          if (phase > 1.1 && phase < 1.43 && rig.rightEye) rig.rightEye.visible = true;
+          for (const beat of [2.15, 2.55]) rig.rightArm.rotation.x -= 0.32 * Math.max(0, 1 - Math.abs(phase - beat) * 6);
+        }
       }
     }
     for (const [id, rig] of this.humanRigs) {

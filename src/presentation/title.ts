@@ -23,7 +23,7 @@ export function renderTitle(root: HTMLElement, app: GameApp, meta: AppMeta, chap
         ${meta.loading ? "Loading…" : !next ? "Replay story" : meta.resumeChapter || meta.completedChapters.length ? "Continue" : "Start story"}
       </button>
       <div class="title-links"><button id="browse">Chapters</button><b>·</b>
-        <button id="freeDriveBtn">Free drive</button><b>·</b><button id="controls">Controls</button></div>
+        <button id="freeDriveBtn">Free drive</button><b>·</b><button id="controls">Controls</button><b>·</b><button id="creditsBtn">Credits</button></div>
     </section>
     <section class="title-panel" hidden></section>
   </main>`;
@@ -47,6 +47,11 @@ export function renderTitle(root: HTMLElement, app: GameApp, meta: AppMeta, chap
     <dt>Esc</dt><dd>Pause, settings and resume</dd>
     <dt>F / H</dt><dd>Equip / stow on foot</dd><dt>Right + left click</dt><dd>Aim and fire</dd></dl>
     <p>Keep left. The gold ring marks your goal. On the way back, orange leads through the market and green crosses the forest bridge.</p>`));
+  root.querySelector("#creditsBtn")!.addEventListener("click", () => panelView("Credits &amp; Licenses", `
+    <p><strong>3D Casual People Models:</strong> <em>Man in Polo Shirt</em>, <em>Woman in Denim Jacket</em>, and <em>Older Man in Cardigan</em> by <strong>Vinish (vinish.dev)</strong>.</p>
+    <p>Source: <a href="https://vinish.dev/free-3d-models/casual-people" target="_blank" rel="noopener" style="color:#ffd163">vinish.dev/free-3d-models/casual-people</a></p>
+    <p>License: <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#ffd163">CC BY 4.0</a></p>
+    <p>Modifications: stored locally, cloned via SkeletonUtils, scaled to Noorabad cast proportions, blended Idle/Walk/Run clips, and driven with procedural seated driving, passenger, and match-cut gesture bone overrides.</p>`));
   root.querySelector("#browse")!.addEventListener("click", () => {
     panelView("Chapters", list);
     panel.querySelectorAll<HTMLButtonElement>("[data-ch]").forEach(btn => btn.addEventListener("click", () => {
