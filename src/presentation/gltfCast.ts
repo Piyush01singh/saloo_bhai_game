@@ -187,6 +187,70 @@ function solveTwoBoneIK(
   aimBoneToward(lower, end, targetWorld);
 }
 
+const recoloredTextureCache = new Map<string, THREE.Texture>();
+
+// Recolor only saturated red jacket texels into a small set of cached CanvasTextures (zero extra GLSL shaders!).
+// Preserves skin, hair, face, jeans, and backpack while breaking up cloned red-jacket walkers.
+const JACKET_PALETTE = [
+  { name: "teal", r: 0.24, g: 0.54, b: 0.58 },
+  { name: "ochre", r: 0.72, g: 0.56, b: 0.24 },
+  { name: "indigo", r: 0.28, g: 0.36, b: 0.62 },
+  { name: "olive", r: 0.38, g: 0.48, b: 0.30 }
+] as const;
+
+function getRecoloredWalkerTexture(
+  key: CastModelKey,
+  srcMap: THREE.Texture | null,
+  actorId: string
+): THREE.Texture | null {
+  if (!srcMap || key !== "commuter" || typeof document === "undefined") return srcMap;
+  let hash = 0;
+  for (let i = 0; i < actorId.length; i++) hash = (hash * 31 + actorId.charCodeAt(i)) | 0;
+  const idx = Math.abs(hash) % (JACKET_PALETTE.length + 1);
+  if (idx === JACKET_PALETTE.length) return srcMap; // keep 1 in 5 in original crimson jacket
+  const target = JACKET_PALETTE[idx];
+  const cacheKey = `${key}:${target.name}`;
+  const cached = recoloredTextureCache.get(cacheKey);
+  if (cached) return cached;
+
+  const img = srcMap.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap | undefined;
+  const w = img && "width" in img ? img.width : 0;
+  const h = img && "height" in img ? img.height : 0;
+  if (!img || w < 8 || h < 8) return srcMap;
+
+  const scale = Math.min(1, 512 / Math.max(w, h));
+  const cw = Math.max(8, Math.round(w * scale));
+  const ch = Math.max(8, Math.round(h * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return srcMap;
+  ctx.drawImage(img as CanvasImageSource, 0, 0, cw, ch);
+  const frame = ctx.getImageData(0, 0, cw, ch);
+  const d = frame.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    // Isolate vivid crimson jacket pixels only; leave warm skin tones, dark hair, jeans & pack untouched
+    if (r > 70 && r > g * 2.05 && r > b * 1.95) {
+      const lum = (r * 0.65 + g * 0.25 + b * 0.1) * 0.0046;
+      const mix = Math.min(1, (r / Math.max(g, 1) - 2.05) * 0.75);
+      d[i] = Math.min(255, Math.round(r * (1 - mix) + target.r * lum * 255 * mix));
+      d[i + 1] = Math.min(255, Math.round(g * (1 - mix) + target.g * lum * 255 * mix));
+      d[i + 2] = Math.min(255, Math.round(b * (1 - mix) + target.b * lum * 255 * mix));
+    }
+  }
+  ctx.putImageData(frame, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = srcMap.flipY;
+  tex.colorSpace = srcMap.colorSpace;
+  tex.needsUpdate = true;
+  recoloredTextureCache.set(cacheKey, tex);
+  return tex;
+}
+
 export class GltfCastLibrary {
   private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private cache = new Map<CastModelKey, { gltf: GLTF; scanned: boolean }>();
@@ -279,17 +343,19 @@ export class GltfCastLibrary {
           const src = orig as THREE.MeshStandardMaterial;
           const mName = src.name || "";
 
-          // Phase 24: Non-lead scanned street walkers use lightweight MeshLambertMaterial
-          // (no onBeforeCompile custom shader variant, no normal/roughness/GGX PBR overhead).
-          // Cuts per-walker material/texture cost while keeping all 3 leads on full PBR.
+          // Phase 24 & 26: Non-lead scanned street walkers use lightweight MeshLambertMaterial
+          // with cached jacket-recolored CanvasTextures (zero extra GLSL shaders, no cloned red-jacket crowd).
           if (scanned && isExtra) {
-            const tint = new THREE.Color(actor.garmentColor);
+            const walkerMap = getRecoloredWalkerTexture(key, src.map ?? null, actor.id);
+            const tint = key === "commuter"
+              ? new THREE.Color("#ffffff")
+              : new THREE.Color("#ffffff").lerp(new THREE.Color(actor.garmentColor), 0.22);
             const lambert = new THREE.MeshLambertMaterial({
-              map: src.map ?? null,
-              color: new THREE.Color("#ffffff").lerp(tint, key === "commuter" ? 0.32 : 0.24),
+              map: walkerMap,
+              color: tint,
               emissive: new THREE.Color("#ffffff"),
-              emissiveMap: src.map ?? null,
-              emissiveIntensity: 0.14
+              emissiveMap: walkerMap,
+              emissiveIntensity: 0.16
             });
             lambert.name = mName || `${key}_walker`;
             return lambert;
@@ -477,10 +543,16 @@ export function updateGltfHumanRig(
       solveTwoBoneIK(b.upperLegR, b.lowerLegR, b.footR, _ankleR, _kneePole);
     }
 
-    // Subtle natural torso lean/head gaze
+    // Subtle natural torso breathing & head gaze anticipation
+    const breath = Math.sin(timeSec * 1.45 + actor.breathPhase);
+    if (b.spine) {
+      b.spine.rotateX(breath * 0.018 + actor.gazePitch * 0.25);
+      b.spine.rotateZ(Math.sin(timeSec * 0.72 + actor.breathPhase) * 0.012);
+    }
     if (b.head) {
-      b.head.rotateY(actor.gazeYaw + Math.sin(timeSec * 0.85 + actor.breathPhase) * 0.06 + (ikTargets?.mirrorBlend ?? 0) * 0.24);
-      b.head.rotateX(actor.gazePitch);
+      const seatBias = actor.seat === "front_passenger" ? -0.10 : actor.seat === "rear_left" ? 0.14 : 0;
+      b.head.rotateY(actor.gazeYaw + seatBias + Math.sin(timeSec * 0.85 + actor.breathPhase) * 0.075 + (ikTargets?.mirrorBlend ?? 0) * 0.24);
+      b.head.rotateX(actor.gazePitch + breath * 0.016);
     }
 
     // Arms via exact world-space 2-bone IK!
@@ -502,11 +574,13 @@ export function updateGltfHumanRig(
           _targetR.y -= ikTargets.tapOffset;
         }
       } else {
-        // Passengers: rest hands comfortably in their own lap inside the jeep!
+        // Passengers: relaxed, slightly staggered hand placement in their own lap inside the jeep
         const hipOrigin = b.hips ?? rig.root;
         hipOrigin.getWorldPosition(_aPos);
-        _lapL.copy(_aPos).addScaledVector(_fwd, 0.28).addScaledVector(_right, -0.10).addScaledVector(_up, 0.08);
-        _lapR.copy(_aPos).addScaledVector(_fwd, 0.28).addScaledVector(_right, 0.10).addScaledVector(_up, 0.08);
+        const reach = actor.seat === "front_passenger" ? 0.30 : 0.25;
+        const spread = actor.seat === "front_passenger" ? 0.11 : 0.09;
+        _lapL.copy(_aPos).addScaledVector(_fwd, reach).addScaledVector(_right, -spread).addScaledVector(_up, 0.08 + breath * 0.008);
+        _lapR.copy(_aPos).addScaledVector(_fwd, reach - 0.02).addScaledVector(_right, spread).addScaledVector(_up, 0.075 - breath * 0.006);
         _targetL.copy(_lapL);
         _targetR.copy(_lapR);
       }
@@ -539,7 +613,8 @@ export function updateGltfHumanRig(
   }
   rig.mixer.update(dt);
   if (b.head) {
-    rig.headOffset.setFromEuler(_gaze.set(actor.gazePitch * 0.35, actor.gazeYaw * 0.45, 0));
+    const idleLook = desired === "Idle" ? Math.sin(timeSec * 0.6 + actor.breathPhase) * 0.11 : Math.sin(timeSec * 0.9 + actor.breathPhase) * 0.04;
+    rig.headOffset.setFromEuler(_gaze.set(actor.gazePitch * 0.35, actor.gazeYaw * 0.45 + idleLook, 0));
     b.head.quaternion.multiply(rig.headOffset);
   }
 }
