@@ -629,46 +629,155 @@ export function buildWildlifeMesh(w: WildlifeState): THREE.Group {
 export function buildPursuitUnitMesh(u: PursuitUnitState): THREE.Group {
   const g = new THREE.Group();
   g.name = `pursuit:${u.id}`;
-  if (u.kind === "barrier") {
-    const bar = new THREE.Mesh(
-      new THREE.BoxGeometry(4.2, 0.9, 0.45),
-      new THREE.MeshStandardMaterial({ color: "#d6a429", roughness: 0.7 })
+
+  // On-foot wildlife/medical rescue responder (Phase 16: NEVER a vehicle!)
+  if (u.kind === "rescue") {
+    const vestColor = u.service === "ranger" ? "#2e7d52" : "#d97724";
+    const skinMat = new THREE.MeshStandardMaterial({ color: "#b07b54", roughness: 0.75 });
+    const vestMat = new THREE.MeshStandardMaterial({ color: vestColor, roughness: 0.65 });
+    const pantMat = new THREE.MeshStandardMaterial({ color: "#2b3036", roughness: 0.85 });
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.78, 0.2), pantMat);
+    legs.position.y = 0.39;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.24), vestMat);
+    torso.position.y = 1.05;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), skinMat);
+    head.position.y = 1.48;
+    const kit = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.2, 0.14),
+      new THREE.MeshStandardMaterial({ color: "#f0eee9", roughness: 0.5 })
     );
-    bar.position.y = 0.45;
-    g.add(bar);
-    return g;
-  }
-  if (u.kind === "searchlight") {
-    const mast = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.15, 0.2, 4.2, 8),
-      new THREE.MeshStandardMaterial({ color: "#2f343c" })
+    kit.position.set(0.26, 0.92, 0.12);
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.065, 8, 6),
+      new THREE.MeshBasicMaterial({ color: u.service === "ranger" ? "#45e695" : "#ffb340" })
     );
-    mast.position.y = 2.1;
-    const spot = new THREE.SpotLight("#eef5ff", 90, 65, Math.PI / 6, 0.45, 1.0);
-    spot.position.set(0, 4.2, 0);
-    spot.target.position.set(0, 0, 20);
-    g.add(mast, spot, spot.target);
+    beacon.position.set(0, 1.72, 0);
+    beacon.name = "siren";
+    g.add(legs, torso, head, kit, beacon);
     return g;
   }
 
-  const color =
-    u.kind === "rescue" ? "#e8e8e4" : u.service === "ranger" ? "#2d5a3b" : "#1f2e45";
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(1.75, 1.25, 3.7),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.5 })
+  // Detailed marked Police Jeep (the ONLY pursuit vehicle allowed in Phase 16!)
+  const tex = getJeepTexturePack();
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.55, 4.85),
+    new THREE.MeshBasicMaterial({ map: tex.contactShadowMap, transparent: true, depthWrite: false })
   );
-  body.position.y = 0.85;
-  g.add(body);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.set(0, 0.025, 0);
+  g.add(contactShadow);
 
-  const siren = new THREE.Mesh(
-    new THREE.BoxGeometry(0.95, 0.16, 0.22),
+  const whitePaint = new THREE.MeshStandardMaterial({ color: "#e8edf2", roughness: 0.38, metalness: 0.22 });
+  const navyPaint = new THREE.MeshStandardMaterial({ color: "#1c3352", roughness: 0.42, metalness: 0.35 });
+  const darkMetal = new THREE.MeshStandardMaterial({ color: "#1f242a", roughness: 0.62, metalness: 0.6 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: "#2b4254", roughness: 0.16, metalness: 0.68 });
+  const treadMat = new THREE.MeshStandardMaterial({ map: tex.treadMap, bumpMap: tex.treadBump, bumpScale: 0.025, roughness: 0.88 });
+  const hubMat = new THREE.MeshStandardMaterial({ map: tex.hubMap, roughness: 0.42, metalness: 0.65 });
+
+  // Lower navy chassis tub + white upper body shell
+  const lower = new THREE.Mesh(makeBeveledBox(1.76, 0.56, 3.92, 0.045), navyPaint);
+  lower.position.set(0, 0.66, 0);
+  lower.castShadow = true;
+  lower.receiveShadow = true;
+  const upper = new THREE.Mesh(makeBeveledBox(1.66, 0.68, 2.38, 0.04), whitePaint);
+  upper.position.set(0, 1.24, -0.35);
+  upper.castShadow = true;
+  const bonnet = new THREE.Mesh(makeBeveledBox(1.56, 0.2, 1.24, 0.03), whitePaint);
+  bonnet.position.set(0, 0.98, 1.22);
+  g.add(lower, upper, bonnet);
+
+  // Side POLICE livery stripe textures
+  const liveryCanvas = document.createElement("canvas");
+  liveryCanvas.width = 256;
+  liveryCanvas.height = 64;
+  const lctx = liveryCanvas.getContext("2d")!;
+  lctx.fillStyle = "#1c3352";
+  lctx.fillRect(0, 0, 256, 64);
+  lctx.fillStyle = "#e03a2d";
+  lctx.fillRect(0, 0, 256, 10);
+  lctx.fillStyle = "#ffffff";
+  lctx.font = "900 34px sans-serif";
+  lctx.textAlign = "center";
+  lctx.textBaseline = "middle";
+  lctx.fillText("POLICE", 128, 38);
+  const liveryTex = new THREE.CanvasTexture(liveryCanvas);
+  liveryTex.colorSpace = THREE.SRGBColorSpace;
+  const liveryMat = new THREE.MeshBasicMaterial({ map: liveryTex });
+  for (const side of [-1, 1]) {
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.36), liveryMat);
+    panel.position.set(side * 0.888, 0.72, -0.2);
+    panel.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    g.add(panel);
+  }
+
+  // Windshield + rear/side windows
+  const ws = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 0.56), glassMat);
+  ws.position.set(0, 1.26, 0.848);
+  const rw = new THREE.Mesh(new THREE.PlaneGeometry(1.44, 0.48), glassMat);
+  rw.position.set(0, 1.26, -1.545);
+  rw.rotation.y = Math.PI;
+  g.add(ws, rw);
+
+  // Headlights, rear lamps & bumpers
+  for (const side of [-1, 1]) {
+    const bumper = new THREE.Mesh(makeBeveledBox(1.88, 0.14, 0.18, 0.02), darkMetal);
+    bumper.position.set(0, 0.36, side * 2.02);
+    g.add(bumper);
+    const hl = new THREE.Mesh(
+      new THREE.CircleGeometry(0.11, 12),
+      new THREE.MeshBasicMaterial({ color: "#fff4d2" })
+    );
+    hl.position.set(side * 0.52, 0.78, 1.97);
+    const tl = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.13, 0.04),
+      new THREE.MeshBasicMaterial({ color: "#ff3322" })
+    );
+    tl.position.set(side * 0.62, 0.78, -1.965);
+    g.add(hl, tl);
+  }
+
+  // Single police headlight beam cone (no extra dynamic SpotLight cost!)
+  const beam = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.8, 12.5),
     new THREE.MeshBasicMaterial({
-      color: u.kind === "rescue" ? "#ffb340" : u.service === "ranger" ? "#3ce68a" : "#ff3333"
+      color: "#d9ecff",
+      transparent: true,
+      opacity: 0.08,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
     })
   );
-  siren.position.set(0, 1.56, 0.2);
-  siren.name = "siren";
-  g.add(siren);
+  beam.rotation.x = -Math.PI / 2;
+  beam.position.set(0, 0.06, 8.2);
+  g.add(beam);
+
+  // Alternating Red/Blue roof lightbar
+  const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 0.24), darkMetal);
+  barBase.position.set(0, 1.62, 0.16);
+  const beaconL = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.15, 0.22),
+    new THREE.MeshBasicMaterial({ color: "#ff2b2b" })
+  );
+  beaconL.position.set(0.32, 1.7, 0.16);
+  beaconL.name = "beaconL";
+  const beaconR = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.15, 0.22),
+    new THREE.MeshBasicMaterial({ color: "#2b7fff" })
+  );
+  beaconR.position.set(-0.32, 1.7, 0.16);
+  beaconR.name = "beaconR";
+  g.add(barBase, beaconL, beaconR);
+
+  // 4 detailed off-road wheels
+  const wheelCoords: [number, number][] = [
+    [0.86, 1.25], [-0.86, 1.25], [0.86, -1.2], [-0.86, -1.2]
+  ];
+  for (const [x, z] of wheelCoords) {
+    const wheel = makeDetailedWheel(0.38, 0.24, treadMat, hubMat);
+    wheel.position.set(x, 0.38, z);
+    wheel.name = "policeWheel";
+    g.add(wheel);
+  }
 
   return g;
 }

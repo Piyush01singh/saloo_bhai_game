@@ -583,63 +583,9 @@ export function createInitialActors(): ActorState[] {
 }
 
 export function createInitialTraffic(): TrafficVehicleState[] {
-  // Ambient traffic halved (6 -> 3) keeping rickshaw, late city bus, and oncoming milk van.
-  return [
-    {
-      id: "traffic.rickshaw_1",
-      kind: "rickshaw",
-      laneId: "lane.auto_shuttle",
-      progress: 0.08,
-      speed: 5.5,
-      maxSpeed: 6.5,
-      position: { x: 8, y: 0, z: 16 },
-      yaw: 0,
-      indicator: "left",
-      waiting: false,
-      stopTimer: 0,
-      color: "#226b45",
-      accentColor: "#f0c832",
-      length: 2.7,
-      width: 1.4,
-      height: 1.75
-    },
-    {
-      id: "traffic.bus_1",
-      kind: "bus",
-      laneId: "lane.outbound_east",
-      progress: 0.14,
-      speed: 6.0,
-      maxSpeed: 7.2,
-      position: { x: 20, y: 0, z: 23.7 },
-      yaw: Math.PI / 2,
-      indicator: "none",
-      waiting: false,
-      stopTimer: 0,
-      color: "#b34b35",
-      accentColor: "#e6d8be",
-      length: 8.6,
-      width: 2.45,
-      height: 3.1
-    },
-    {
-      id: "traffic.milk_van_1",
-      kind: "milk_van",
-      laneId: "lane.oncoming_west",
-      progress: 0.55,
-      speed: 5.8,
-      maxSpeed: 7.0,
-      position: { x: 42, y: 0, z: 28.3 },
-      yaw: -Math.PI / 2,
-      indicator: "none",
-      waiting: false,
-      stopTimer: 0,
-      color: "#dfe5e8",
-      accentColor: "#2d6fa3",
-      length: 4.5,
-      width: 1.9,
-      height: 2.2
-    }
-  ];
+  // Phase 16: Two vehicles only in all modes (player red jeep + at most 1 marked police jeep during pursuit).
+  // All civilian, parked, and decorative vehicles are removed.
+  return [];
 }
 
 export function createInitialWildlife(): WildlifeState[] {

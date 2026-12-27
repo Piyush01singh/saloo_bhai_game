@@ -179,8 +179,10 @@ function bootstrap(): void {
       const chapTxt = `${meta.chapterTitle} · ${snap.timeLabel}`;
       if (chapTxt !== cache.objChapter) { cache.objChapter = chapTxt; objChapter.textContent = chapTxt; }
 
-      let titleTxt = meta.freeDrive ? "Explore Noorabad" : "Naaz Cinema";
-      let subTxt = "Keep left · Pharmacy Bend · Sadar Bazaar · River Bridge";
+      let titleTxt = meta.quickChase ? "Evade the Police Jeep" : meta.freeDrive ? "Explore Noorabad" : "Naaz Cinema";
+      let subTxt = meta.quickChase
+        ? "1 marked police jeep pursuing · Break sight for 15s"
+        : "Keep left · Pharmacy Bend · Sadar Bazaar · River Bridge";
       if (meta.preset && !meta.freeDrive) {
         titleTxt = meta.preset.id === "jeep.comparePlate"
           ? "Check Plate & Board Jeep"

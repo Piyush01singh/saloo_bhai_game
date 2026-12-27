@@ -126,109 +126,97 @@ function findAimTarget(
   return { aimingAtProtected: false, protectedBay: null, target: bestTarget };
 }
 
-function createServiceUnitsForStars(
-  state: SimCoreState,
-  service: ServiceKind,
-  stars: number,
-  targetPos: Vec3
-): void {
-  const existing = state.pursuit.units;
-  const ensureUnit = (unit: PursuitUnitState) => {
-    if (!existing.some((u) => u.id === unit.id)) {
-      existing.push(unit);
-    }
+// Last known player position per pursuit object for smart single-unit search without extra vehicles.
+const lastKnownTargets = new WeakMap<object, Vec3>();
+
+export function getPoliceStatsForStars(stars: number): {
+  maxSpeed: number;
+  accelRate: number;
+  sightRange: number;
+  sightHalfAngleRad: number;
+} {
+  const s = clamp(stars, 1, MAX_STARS);
+  return {
+    maxSpeed: 9.5 + (s - 1) * 1.25,               // 9.5 -> 14.5 m/s
+    accelRate: 2.6 + (s - 1) * 0.55,              // sharper closing speed
+    sightRange: 34 + (s - 1) * 5,                 // 34 -> 54 m
+    sightHalfAngleRad: Math.PI / 3.2 + (s - 1) * 0.11 // wider search cone
   };
+}
 
-  // 1★ nearest appropriate jeep responds
-  ensureUnit({
-    id: `${service}.jeep_1`,
-    service,
-    kind: "jeep",
-    position: {
-      x: targetPos.x + (service === "police" ? -28 : 28),
-      y: 0,
-      z: targetPos.z + (service === "police" ? 22 : -22)
-    },
-    yaw: 0,
-    speed: 0,
-    isObserver: true,
-    sightRange: 34,
-    sightHalfAngleRad: Math.PI / 3.2,
-    canSeePlayer: false,
-    arrestProgress: 0,
-    cellId: state.activeCellId,
-    active: true
-  });
+function ensureSinglePoliceUnit(
+  state: SimCoreState,
+  stars: number,
+  targetPos: Vec3,
+  spawnOverride?: Vec3
+): PursuitUnitState {
+  const stats = getPoliceStatsForStars(stars);
+  // Enforce Phase 16: strictly ONE vehicle unit ("police.jeep_1") across all stars & services.
+  state.pursuit.units = state.pursuit.units.filter(
+    (u) => u.id === "police.jeep_1" || u.kind === "rescue"
+  );
 
-  if (stars >= 2) {
-    ensureUnit({
-      id: `${service}.patrol_2`,
-      service,
-      kind: "patrol",
-      position: { x: 62, y: 0, z: service === "police" ? 26 : -56 },
-      yaw: 0,
+  let police = state.pursuit.units.find((u) => u.id === "police.jeep_1");
+  if (!police) {
+    const pos = spawnOverride
+      ? { ...spawnOverride }
+      : { x: targetPos.x - 24, y: 0, z: targetPos.z + 2.0 };
+    const dx = targetPos.x - pos.x;
+    const dz = targetPos.z - pos.z;
+    police = {
+      id: "police.jeep_1",
+      service: "police",
+      kind: "jeep",
+      position: pos,
+      yaw: Math.atan2(dx, dz),
       speed: 0,
       isObserver: true,
-      sightRange: 30,
-      sightHalfAngleRad: Math.PI / 3.4,
+      sightRange: stats.sightRange,
+      sightHalfAngleRad: stats.sightHalfAngleRad,
       canSeePlayer: false,
       arrestProgress: 0,
-      cellId: "pharmacy",
+      cellId: state.activeCellId,
       active: true
-    });
+    };
+    state.pursuit.units.push(police);
+  } else {
+    police.sightRange = stats.sightRange;
+    police.sightHalfAngleRad = stats.sightHalfAngleRad;
+    police.active = true;
+    police.isObserver = true;
   }
-  if (stars >= 3) {
-    ensureUnit({
-      id: `${service}.checkpoint_3`,
-      service,
-      kind: "checkpoint",
-      position: { x: 0, y: 0, z: -26 },
-      yaw: 0,
-      speed: 0,
-      isObserver: true,
-      sightRange: 26,
-      sightHalfAngleRad: Math.PI,
-      canSeePlayer: false,
-      arrestProgress: 0,
-      cellId: "naaz",
-      active: true
-    });
-  }
-  if (stars >= 4) {
-    ensureUnit({
-      id: `${service}.barrier_4`,
-      service,
-      kind: "barrier",
-      position: { x: 40, y: 0, z: 24.2 },
-      yaw: Math.PI / 2,
-      speed: 0,
-      isObserver: false,
-      sightRange: 0,
-      sightHalfAngleRad: 0,
-      canSeePlayer: false,
-      arrestProgress: 0,
-      cellId: "pharmacy",
-      active: true
-    });
-  }
-  if (stars >= 5) {
-    ensureUnit({
-      id: `${service}.searchlight_5`,
-      service,
-      kind: "searchlight",
-      position: { x: 26, y: 0, z: -4 },
-      yaw: 0,
-      speed: 0,
-      isObserver: true,
-      sightRange: 44,
-      sightHalfAngleRad: Math.PI / 7,
-      canSeePlayer: false,
-      arrestProgress: 0,
-      cellId: "naaz",
-      active: true,
-      sweepAngle: 0
-    });
-  }
+
+  lastKnownTargets.set(state.pursuit, { ...targetPos });
+  return police;
+}
+
+/**
+ * Starts an immediate playable single-police-jeep chase (Quick Chase mode)
+ * with zero victims, zero injuries, and strictly two vehicles total.
+ */
+export function startQuickPursuit(
+  state: SimCoreState,
+  tick: number,
+  spawnPos?: Vec3
+): void {
+  const targetPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
+  const p = state.pursuit;
+  p.active = true;
+  p.startTick = tick;
+  p.elapsedSec = 0;
+  p.deadlineSec = PURSUIT_DEADLINE_SEC;
+  p.unseenSec = 0;
+  p.stars = 1;
+  p.lastResult = "none";
+  p.victimIds = [];
+  p.activeServices = ["police"];
+  p.anyObserverSeesPlayer = true;
+  p.units = [];
+
+  const policePos = spawnPos ?? { x: targetPos.x - 20, y: 0, z: targetPos.z };
+  const police = ensureSinglePoliceUnit(state, 1, targetPos, policePos);
+  police.speed = 6.5;
+  police.canSeePlayer = true;
 }
 
 export function registerConfirmedIncident(
@@ -248,17 +236,17 @@ export function registerConfirmedIncident(
   const p = state.pursuit;
   const requiredService: ServiceKind = kind === "deer" ? "ranger" : "police";
 
-  // Dispatch rescue crew (NOT an observer!) for injured deer or adult assistance
+  // Dispatch on-foot / radio wildlife rescue responder (NOT a vehicle and NOT an observer!)
   const rescueId = `rescue.${victimId}`;
   if (!p.units.some((u) => u.id === rescueId)) {
     p.units.push({
       id: rescueId,
       service: requiredService,
       kind: "rescue",
-      position: { x: incidentPos.x + 8, y: 0, z: incidentPos.z + 6 },
-      yaw: 0,
+      position: { x: incidentPos.x + 2.6, y: 0, z: incidentPos.z + 2.2 },
+      yaw: Math.atan2(-2.6, -2.2),
       speed: 0,
-      isObserver: false, // Rescue crews are NEVER observers!
+      isObserver: false, // Rescue responders are NEVER observers!
       sightRange: 0,
       sightHalfAngleRad: 0,
       canSeePlayer: false,
@@ -281,7 +269,7 @@ export function registerConfirmedIncident(
   } else {
     // NEVER extend deadline!
     if (!p.activeServices.includes(requiredService)) {
-      // Dispatch newly implicated service EVEN AT THE 5-STAR CAP
+      // Implicate newly involved service (radio wildlife response) EVEN AT 5-STAR CAP without spawning extra vehicles
       p.activeServices.push(requiredService);
     }
     if (!p.victimIds.includes(victimId)) {
@@ -290,9 +278,8 @@ export function registerConfirmedIncident(
     }
   }
 
-  for (const svc of p.activeServices) {
-    createServiceUnitsForStars(state, svc, p.stars, state.playerOnFoot ? state.playerTransform.position : state.jeep.position);
-  }
+  const targetPos = state.playerOnFoot ? state.playerTransform.position : state.jeep.position;
+  ensureSinglePoliceUnit(state, p.stars, targetPos);
 
   state.events.push({ type: "Injury", victim: victimId, kind, source, tick });
 }
@@ -340,43 +327,60 @@ export function advancePursuitClock(
   // 1. Check capture or expiry FIRST on every active tick
   const vehicleStoppedOrFoot = state.playerOnFoot || Math.abs(state.jeep.speed) < 1.2;
   let captured = false;
+  const stats = getPoliceStatsForStars(p.stars);
 
   for (const unit of p.units) {
     if (!unit.active) continue;
-    if (unit.kind === "searchlight") {
-      unit.sweepAngle = Math.sin(p.elapsedSec * 0.65) * 0.9;
-    }
 
-    // Move mobile police/ranger units toward player
-    if (unit.kind === "jeep" || unit.kind === "patrol") {
-      const dx = playerPos.x - unit.position.x;
-      const dz = playerPos.z - unit.position.z;
+    // Move the single marked police jeep toward live player (if seen) or last-known position (smart search!)
+    if (unit.kind === "jeep") {
+      unit.sightRange = stats.sightRange;
+      unit.sightHalfAngleRad = stats.sightHalfAngleRad;
+      const seesLive = canObserverSeePlayer(unit, playerPos, colliders);
+      if (seesLive) {
+        lastKnownTargets.set(p, { ...playerPos });
+      }
+      const target = seesLive ? playerPos : lastKnownTargets.get(p) ?? playerPos;
+      const dx = target.x - unit.position.x;
+      const dz = target.z - unit.position.z;
       const d = Math.hypot(dx, dz);
-      const maxSpd = unit.kind === "jeep" ? 9.5 : 8.2;
+      const searchSpeed = seesLive ? stats.maxSpeed : stats.maxSpeed * 0.78;
       if (d > ARREST_RANGE_M * 0.85) {
         const desiredYaw = Math.atan2(dx, dz);
-        unit.yaw = wrapAngle(desiredYaw);
-        unit.speed = lerp(unit.speed, maxSpd, Math.min(1, dt * 2.5));
+        const turnStep = wrapAngle(desiredYaw - unit.yaw);
+        unit.yaw = wrapAngle(unit.yaw + clamp(turnStep, -dt * 3.8, dt * 3.8));
+        unit.speed = lerp(unit.speed, searchSpeed, Math.min(1, dt * stats.accelRate));
         unit.position.x += Math.sin(unit.yaw) * unit.speed * dt;
         unit.position.z += Math.cos(unit.yaw) * unit.speed * dt;
       } else {
         unit.speed = lerp(unit.speed, 0, Math.min(1, dt * 5));
+        if (!seesLive) {
+          // Sweep search cone at last-known corner when player hides
+          unit.sweepAngle = Math.sin(p.elapsedSec * (0.9 + p.stars * 0.16)) * 0.45;
+        } else {
+          unit.sweepAngle = 0;
+        }
       }
-    }
 
-    if (unit.kind === "jeep" || unit.kind === "patrol") {
       for (const c of colliders) {
-        const hit = resolveCircleAABBXZ(unit.position,1.2,c.bounds);
+        const hit = resolveCircleAABBXZ(unit.position, 1.25, c.bounds);
         if (hit.hit) {
           unit.position.x = hit.x;
           unit.position.z = hit.z;
+          if (seesLive) {
+            unit.yaw = wrapAngle(unit.yaw + 0.35 * dt * 10);
+          } else {
+            // Do not cheat around solid cover when LOS is broken; hold & sweep the corner
+            unit.speed = 0;
+            unit.sweepAngle = Math.sin(p.elapsedSec * (0.9 + p.stars * 0.16)) * 0.45;
+          }
         }
       }
-      unit.position = clampAgainstProtectedBays(unit.position,1.2,bays);
+      unit.position = clampAgainstProtectedBays(unit.position, 1.25, bays);
     }
 
-    // Arrest progress check
-    if (unit.isObserver && (unit.kind === "jeep" || unit.kind === "patrol" || unit.kind === "checkpoint")) {
+    // Arrest progress check (single police jeep only; never through solid walls!)
+    if (unit.isObserver && unit.kind === "jeep") {
       const d = distXZ(unit.position, playerPos);
       if (d <= ARREST_RANGE_M && vehicleStoppedOrFoot && hasSolidLineOfSight(
         {...unit.position, y: 1.5}, {...playerPos, y: 1.2}, colliders)) {

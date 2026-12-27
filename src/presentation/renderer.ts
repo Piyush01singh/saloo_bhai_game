@@ -262,8 +262,10 @@ export class NoorabadRenderer implements RendererPort {
       }
     }
 
-    // Sync traffic
+    // Sync traffic (empty in Phase 16 — remove any stale meshes cleanly)
+    const activeTrafficIds = new Set<string>();
     for (const tv of snapshot.traffic) {
+      activeTrafficIds.add(tv.id);
       let mesh = this.trafficMeshes.get(tv.id);
       if (!mesh) {
         mesh = buildTrafficMesh(tv);
@@ -277,6 +279,12 @@ export class NoorabadRenderer implements RendererPort {
       const indR = mesh.getObjectByName("indR");
       if (indL) indL.visible = tv.indicator === "left" && blink;
       if (indR) indR.visible = tv.indicator === "right" && blink;
+    }
+    for (const [id, mesh] of this.trafficMeshes) {
+      if (!activeTrafficIds.has(id)) {
+        this.scene.remove(mesh);
+        this.trafficMeshes.delete(id);
+      }
     }
 
     // Sync wildlife
@@ -305,16 +313,23 @@ export class NoorabadRenderer implements RendererPort {
       }
       mesh.position.set(u.position.x, 0, u.position.z);
       mesh.rotation.y = u.yaw + (u.sweepAngle ?? 0);
+      const flash = Math.floor(timeSec * 6.5) % 2 === 0;
+      const beaconL = mesh.getObjectByName("beaconL") as THREE.Mesh | undefined;
+      const beaconR = mesh.getObjectByName("beaconR") as THREE.Mesh | undefined;
+      if (beaconL && beaconR) {
+        (beaconL.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0xff2b2b : 0x3b1216);
+        (beaconR.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0x102244 : 0x2b8aff);
+      }
       const siren = mesh.getObjectByName("siren") as THREE.Mesh | undefined;
       if (siren) {
-        const flash = Math.floor(timeSec * 6) % 2 === 0;
         (siren.material as THREE.MeshBasicMaterial).color.setHex(
-          u.kind === "rescue"
-            ? flash ? 0xffb340 : 0xffffff
-            : u.service === "ranger"
-            ? flash ? 0x3ce68a : 0x164a2e
-            : flash ? 0xff2b2b : 0x2b7fff
+          u.service === "ranger" ? (flash ? 0x3ce68a : 0x164a2e) : (flash ? 0xffb340 : 0xffffff)
         );
+      }
+      if (u.kind === "jeep" && u.speed > 0.2) {
+        mesh.children.forEach((c) => {
+          if (c.name === "policeWheel") c.rotation.x += (u.speed / 0.38) * (1 / 60);
+        });
       }
     }
     for (const [id, mesh] of this.pursuitMeshes) {
@@ -442,6 +457,7 @@ export class NoorabadRenderer implements RendererPort {
 
     this.renderer.render(this.scene, this.camera);
 
+    const pursuitVehicles = snapshot.pursuit.units.filter((u) => u.active && u.kind === "jeep").length;
     // Lightweight stats hook for real profiling/verification
     (window as unknown as Record<string, unknown>).__REEL_RUN_STATS__ = {
       drawCalls: this.renderer.info.render.calls,
@@ -449,7 +465,9 @@ export class NoorabadRenderer implements RendererPort {
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
       actorsTotal: snapshot.actors.length,
-      trafficTotal: snapshot.traffic.length
+      trafficTotal: snapshot.traffic.length,
+      pursuitVehicles,
+      vehiclesTotal: 1 + snapshot.traffic.length + pursuitVehicles
     };
   }
 

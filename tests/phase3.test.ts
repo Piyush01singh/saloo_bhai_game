@@ -3,7 +3,9 @@ import { createDefaultItemOwners, createEmptyInput, createInitialPursuitState, t
 import {
   advancePursuitClock,
   canObserverSeePlayer,
+  getPoliceStatsForStars,
   registerConfirmedIncident,
+  startQuickPursuit,
   stepResponseSystem
 } from "../src/systems/response";
 import {
@@ -66,10 +68,34 @@ describe("Phase 3 · Consequences and pursuit", () => {
     expect(s.pursuit.activeServices).toContain("ranger");
     expect(s.pursuit.deadlineSec).toBe(prevDeadline);
 
-    // Rescue crew is NEVER an observer
+    // Rescue crew is NEVER an observer (and non-vehicle on-foot responder!)
     const rescueUnits = s.pursuit.units.filter((u) => u.kind === "rescue");
     expect(rescueUnits.length).toBeGreaterThan(0);
-    expect(rescueUnits.every((u) => !u.isObserver)).toBe(true);
+    expect(rescueUnits.every((u) => !u.isObserver && u.speed === 0)).toBe(true);
+
+    // Phase 16: strictly ONE marked police jeep even at 5-star cap with overlapping police + ranger services
+    const vehicleUnits = s.pursuit.units.filter((u) => u.kind === "jeep" || u.kind === "patrol" || u.kind === "checkpoint");
+    expect(vehicleUnits.length).toBe(1);
+    expect(vehicleUnits[0].id).toBe("police.jeep_1");
+    expect(s.traffic.length).toBe(0);
+
+    // Star escalation increases speed and sight range without spawning extra vehicles
+    const star1 = getPoliceStatsForStars(1);
+    const star5 = getPoliceStatsForStars(5);
+    expect(star5.maxSpeed).toBeGreaterThan(star1.maxSpeed);
+    expect(star5.sightRange).toBeGreaterThan(star1.sightRange);
+    expect(star5.sightHalfAngleRad).toBeGreaterThan(star1.sightHalfAngleRad);
+  });
+
+  it("Quick Chase starts with zero victims and strictly one pursuing police jeep", () => {
+    const s = makeState();
+    startQuickPursuit(s, 5, { x: 4, y: 0, z: 26 });
+    expect(s.pursuit.active).toBe(true);
+    expect(s.pursuit.victimIds).toEqual([]);
+    expect(s.pursuit.activeServices).toEqual(["police"]);
+    expect(s.pursuit.units).toHaveLength(1);
+    expect(s.pursuit.units[0].id).toBe("police.jeep_1");
+    expect(s.traffic).toHaveLength(0);
   });
 
   it("checks exact 14.9 s unseen (still active) vs 15.0 s unseen (escaped) and detection reset example", () => {

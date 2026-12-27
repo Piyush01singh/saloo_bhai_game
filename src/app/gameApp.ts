@@ -20,7 +20,7 @@ import {
 } from "../simulation";
 import { canBoardJeep, syncSeatedActors, seatAllParty, stepActorsSystem, tryBoardJeep, tryExitJeep } from "../systems/actors";
 import { applyPresetEffects, evaluateActionPreset } from "../systems/interactions";
-import { stepResponseSystem } from "../systems/response";
+import { startQuickPursuit, stepResponseSystem } from "../systems/response";
 import { stepJeepPhysics, stepTrafficSystem } from "../systems/vehicles";
 import {
   NOORABAD_BUILDINGS,
@@ -60,6 +60,7 @@ export interface AppMeta {
   unlockedChapters: string[];
   isReplay: boolean;
   freeDrive: boolean;
+  quickChase: boolean;
   inTitle: boolean;
   settings: SettingsDTO;
   renderTier: SettingsDTO["qualityTier"];
@@ -98,6 +99,7 @@ export class GameApp {
   cameraMode: CameraMode = "chase";
   inTitle = true;
   freeDrive = false;
+  quickChase = false;
   activeScene: SceneDef | null = null;
   sceneElapsedSec = 0;
   private rafId: number | null = null;
@@ -417,6 +419,7 @@ export class GameApp {
 
     this.state = this.buildSimFromStart(start, ch.lead, ch.party);
     this.freeDrive = false;
+    this.quickChase = false;
     this.inTitle = false;
     this.activeMinigame = null;
     this.clock.setPaused(false);
@@ -458,6 +461,7 @@ export class GameApp {
     this.callbacks.onSceneChange(null, 0);
     this.activeMinigame = null;
     this.safeCheckpoint = null;
+    this.quickChase = false;
     this.renderer.resetOrbit();
   }
 
@@ -472,6 +476,7 @@ export class GameApp {
     this.leaveRun();
     this.audio.unlock();
     this.freeDrive = true;
+    this.quickChase = false;
     this.inTitle = false;
     this.activeScene = null;
     this.activeMinigame = null;
@@ -484,6 +489,31 @@ export class GameApp {
     this.cameraMode = "chase";
     this.safeCheckpoint = this.captureSaveSnapshot();
     this.callbacks.onToast("Free Drive · Explore Noorabad");
+  }
+
+  startQuickChase(): void {
+    this.leaveRun();
+    this.audio.unlock();
+    this.freeDrive = true;
+    this.quickChase = true;
+    this.inTitle = false;
+    this.activeScene = null;
+    this.activeMinigame = null;
+    this.clock.setPaused(false);
+    this.audio.setPaused(false);
+    this.state = this.buildSimFromStart(START_PRESETS[0], "kabir", ["meera", "raghu"]);
+    // Start seated in red jeep NB 04 2711 on Pharmacy Bend clear of the speed hump, facing east
+    this.state.jeep.position = { x: 34, y: 0, z: 26 };
+    this.state.jeep.yaw = Math.PI / 2;
+    this.state.jeep.speed = 6.0;
+    this.state.jeep.handbrake = 0;
+    this.state.playerOnFoot = false;
+    seatAllParty(this.state, "kabir", ["meera", "raghu"]);
+    // Spawn strictly ONE marked police jeep pursuing from behind along the same road
+    startQuickPursuit(this.state, this.clock.getTick(), { x: 16, y: 0, z: 25.2 });
+    this.cameraMode = "chase";
+    this.safeCheckpoint = this.captureSaveSnapshot();
+    this.callbacks.onToast("Quick Chase · 1 Police Jeep pursuing — break sight for 15s!");
   }
 
   private beginCurrentStepEffects(): void {
@@ -762,8 +792,16 @@ export class GameApp {
       loading: this.loading,
       resumeChapter: this.campaign?.checkpointId && !rs.completedChapters.has(this.campaign.chapterId)
         ? this.campaign.chapterId : null,
-      chapterTitle: this.freeDrive ? "Free Drive · Noorabad" : rs.chapter?.title ?? "Reel Run — Aakhri Show",
-      chapterTitleHi: this.freeDrive ? "मुक्त ड्राइव · नूराबाद" : rs.chapter?.titleHi ?? "आख़िरी शो",
+      chapterTitle: this.quickChase
+        ? "Quick Chase · Noorabad"
+        : this.freeDrive
+        ? "Free Drive · Noorabad"
+        : rs.chapter?.title ?? "Reel Run — Aakhri Show",
+      chapterTitleHi: this.quickChase
+        ? "क्विक चेज़ · नूराबाद"
+        : this.freeDrive
+        ? "मुक्त ड्राइव · नूराबाद"
+        : rs.chapter?.titleHi ?? "आख़िरी शो",
       chapterId: rs.chapter?.id ?? "",
       stepId: this.runner.getCurrentStep()?.id ?? "",
       stepIndex: rs.stepIndex,
@@ -774,6 +812,7 @@ export class GameApp {
       unlockedChapters: Array.from(rs.unlockedChapters),
       isReplay: rs.isReplay,
       freeDrive: this.freeDrive,
+      quickChase: this.quickChase,
       inTitle: this.inTitle,
       settings: this.settings,
       renderTier: this.qualityManager.currentTier

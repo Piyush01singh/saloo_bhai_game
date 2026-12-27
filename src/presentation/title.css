@@ -23,8 +23,11 @@
 .subtitle-logo span { font-weight: 900; letter-spacing: .16em; }
 .subtitle-logo em { font-style: normal; border-left: 1px solid #edb67578; padding-left: .8em; }
 .title-screen p { font-size: clamp(15px,1.28vw,20px); max-width: 37ch; margin: 2em 0; color: #f3ecdf; line-height: 1.5; text-shadow: 0 1px 4px black; }
+.title-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .title-screen .play-story { font-weight: 800; border-radius: 4px; background: #f8bb52; color: #1a1006; padding: .9em 2.1em; font-size: clamp(16px,1.4vw,21px); }
 .title-screen .play-story:hover:enabled, .title-screen .play-story:focus-visible { background: #ffda86; color: #170d04; }
+.title-screen .quick-chase { font-weight: 800; border-radius: 4px; background: #1d3557; color: #fff1cd; border: 2px solid #ff574a; padding: .82em 1.55em; font-size: clamp(15px,1.25vw,19px); }
+.title-screen .quick-chase:hover:enabled, .title-screen .quick-chase:focus-visible { background: #274a7a; color: #ffffff; border-color: #ff8c7a; }
 .play-story span { margin-right: .65em; font-size: .85em; }
 .title-links { margin-top: 1em; display: flex; gap: 1em; font-weight: 600; align-items: center; }
 .title-links b { color: #ffc460; }

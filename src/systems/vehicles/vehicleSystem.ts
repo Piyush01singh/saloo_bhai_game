@@ -148,22 +148,8 @@ export function stepJeepPhysics(state: SimCoreState, params: VehicleStepParams):
     }
   });
 
-  // Gentle bump vs traffic vehicles (stop/rebound without glitching)
-  for (const tv of state.traffic) {
-    const minDist = JEEP_RADIUS + Math.max(tv.width, tv.length * 0.45) * 0.65;
-    const d = distXZ(nextPos, tv.position);
-    if (d < minDist && d > 1e-4) {
-      const nx = (nextPos.x - tv.position.x) / d;
-      const nz = (nextPos.z - tv.position.z) / d;
-      const push = minDist - d;
-      nextPos.x += nx * push * 0.7;
-      nextPos.z += nz * push * 0.7;
-      jeep.speed *= 0.5;
-    }
-  }
-
-  // A traffic bump must not push the jeep through a sheltered pavement.
-  nextPos = clampAgainstProtectedBays(nextPos,JEEP_RADIUS,bays);
+  // Phase 16: No civilian/parked traffic vehicles or invisible traffic colliders exist.
+  nextPos = clampAgainstProtectedBays(nextPos, JEEP_RADIUS, bays);
   for (const u of state.pursuit.units) {
     if (!u.active || u.kind !== "barrier") continue;
     const contact = resolveCircleAABBXZ(nextPos,JEEP_RADIUS,{
@@ -258,6 +244,7 @@ function estimateLaneLength(points: readonly Vec3[]): number {
 }
 
 export function stepTrafficSystem(state: SimCoreState, dt: number): void {
+  if (state.traffic.length === 0) return;
   // Traffic pauses locally around any injured adult pedestrian
   const injuredAdults = state.actors.filter((a) => a.injured && !a.protected);
 

@@ -18,10 +18,13 @@ export function renderTitle(root: HTMLElement, app: GameApp, meta: AppMeta, chap
       <h1>REEL RUN</h1>
       <div class="subtitle-logo"><span>AAKHRI SHOW</span><em lang="hi">आख़िरी शो</em></div>
       <p>The screen goes blank at Naaz Cinema.<br>The missing reel holds a clue to your father's last stunt.</p>
-      <button class="play-story" ${meta.loading ? "disabled" : ""}>
-        <span aria-hidden="true">▶</span>
-        ${meta.loading ? "Loading…" : !next ? "Replay story" : meta.resumeChapter || meta.completedChapters.length ? "Continue" : "Start story"}
-      </button>
+      <div class="title-actions">
+        <button class="play-story" ${meta.loading ? "disabled" : ""}>
+          <span aria-hidden="true">▶</span>
+          ${meta.loading ? "Loading…" : !next ? "Replay story" : meta.resumeChapter || meta.completedChapters.length ? "Continue" : "Start story"}
+        </button>
+        <button id="quickChaseBtn" class="quick-chase" ${meta.loading ? "disabled" : ""}>Quick Chase</button>
+      </div>
       <div class="title-links"><button id="browse">Chapters</button><b>·</b>
         <button id="freeDriveBtn">Free drive</button><b>·</b><button id="controls">Controls</button><b>·</b><button id="creditsBtn">Credits</button></div>
     </section>
@@ -40,6 +43,7 @@ export function renderTitle(root: HTMLElement, app: GameApp, meta: AppMeta, chap
   }
   root.querySelector(".play-story")!.addEventListener("click", () =>
     app.startChapter(next?.id ?? chapters[0].id, { replay: !next }));
+  root.querySelector("#quickChaseBtn")!.addEventListener("click", () => app.startQuickChase());
   root.querySelector("#freeDriveBtn")!.addEventListener("click", () => app.startFreeDrive());
   root.querySelector("#controls")!.addEventListener("click", () => panelView("Controls", `
     <dl><dt>Arrows / WASD</dt><dd>Walk, drive, brake/reverse &amp; steer</dd><dt>Shift / Space</dt><dd>Jog / handbrake</dd>

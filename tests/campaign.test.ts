@@ -163,6 +163,34 @@ describe("Campaign and browser controls", () => {
     expect(s.pursuit.lastResult).toBe("escaped");
   });
 
+  it("starts Quick Chase immediately with two vehicles only and no invisible traffic colliders", () => {
+    app.startQuickChase();
+    expect(app.inTitle).toBe(false);
+    expect(app.quickChase).toBe(true);
+    expect(app.state.playerOnFoot).toBe(false);
+    expect(app.state.traffic).toHaveLength(0);
+    expect(app.state.pursuit.active).toBe(true);
+    expect(app.state.pursuit.units.filter((u) => u.kind === "jeep")).toHaveLength(1);
+
+    // Even escalating to 5 stars + overlapping deer incident keeps strictly 1 police jeep!
+    for (let i = 0; i < 6; i++) {
+      registerConfirmedIncident(app.state, `adult.${i}`, "adult", "vehicle", i + 1, { x: 10, y: 0, z: 26 });
+    }
+    registerConfirmedIncident(app.state, "wildlife.deer_1", "deer", "firearm", 9, { x: 135, y: 0, z: -83 });
+    expect(app.state.pursuit.stars).toBe(5);
+    expect(app.state.pursuit.activeServices).toContain("police");
+    expect(app.state.pursuit.activeServices).toContain("ranger");
+    expect(app.state.pursuit.units.filter((u) => u.kind !== "rescue")).toHaveLength(1);
+    expect(app.state.traffic).toHaveLength(0);
+
+    // Verify driving across former traffic lane positions encounters zero phantom bumper slowdown
+    app.state.jeep.position = { x: 18, y: 0, z: 23.7 };
+    app.state.jeep.yaw = Math.PI / 2;
+    app.state.jeep.speed = 8;
+    tick();
+    expect(app.state.jeep.speed).toBeGreaterThan(7.5);
+  });
+
   it("boards directly with Enter/NumpadEnter, exits at rest, and drives smoothly with Arrow keys", () => {
     app.startChapter("naaz.forest");
     app.completeActiveScene(true);

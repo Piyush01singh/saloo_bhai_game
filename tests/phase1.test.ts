@@ -126,6 +126,7 @@ describe("Phase 1 · Prove the street", () => {
       stepTrafficSystem(state, 1 / 60);
     }
     expect(Number.isFinite(state.jeep.suspensionY)).toBe(true);
-    expect(state.traffic.length).toBeGreaterThanOrEqual(3);
+    // Phase 16: zero civilian/parked traffic vehicles in all modes
+    expect(state.traffic.length).toBe(0);
   });
 });
